@@ -107,6 +107,8 @@
     save();
   }
 
+  // True when the counted hand would score zero in every open box.
+  const noFit = () => G && G.phase === "counted" && openBoxes().every((b) => !C.boxScore(b.id, G.count, false));
   const openBoxes = () => C.BOXES.filter((b) => typeof G.sheet[b.id] !== "number");
   const callable = () => openBoxes().filter((b) => b.section === "lower" && b.id !== "fullCount");
 
@@ -352,24 +354,24 @@
     const a = $("actions");
     const out = [];
     if (G.phase === "hold") {
-      if (G.drawsLeft === 2 && callable().length) {
-        out.push(button(G.call ? "Change shot" : "Call your shot", "gold", openCallSheet));
-      }
-      if (G.drawsLeft > 0) {
-        const allHeld = G.held.every(Boolean);
-        out.push(button(`Draw <small>${G.drawsLeft} left</small>`, "primary", draw, { disabled: allHeld }));
-      }
-      out.push(button("Flip the cut", G.drawsLeft === 0 || G.held.every(Boolean) ? "primary" : "", cut));
+      // Same three buttons in the same places all turn, so Draw never moves under his thumb.
+      const canCall = G.drawsLeft === 2 && callable().length > 0;
+      out.push(button(canCall ? (G.call ? "Change shot" : "Call your shot") : G.call ? "Shot is locked in" : "No shot this hand",
+        "gold wide", openCallSheet, { disabled: !canCall }));
+      const allHeld = G.held.every(Boolean);
+      out.push(button(G.drawsLeft ? `Draw <small>${G.drawsLeft} left</small>` : "Draw <small>none left</small>", "primary", draw,
+        { disabled: allHeld || !G.drawsLeft }));
+      out.push(button("Flip the cut", G.drawsLeft === 0 || allHeld ? "primary" : "", cut));
     } else if (G.phase === "counted") {
       if (busy) out.push(button("Skip count", "", skipCount));
       else if (G.call) out.push(button("…", "", () => {}, { disabled: true }));
       else if (selected) {
         const v = C.boxScore(selected, G.count, false);
-        out.push(button(v ? `Score ${v} in ${C.BOX[selected].name}` : `Scratch ${C.BOX[selected].name}`, v ? "primary wide" : "danger wide", () => place(selected)));
+        out.push(button(v ? `Score ${v} in ${C.BOX[selected].name}` : `✕ Cross off ${C.BOX[selected].name}`, v ? "primary wide" : "danger wide", () => place(selected)));
       } else {
         const p = document.createElement("p");
         p.className = "pick";
-        p.textContent = "Pick a box on the scorecard.";
+        p.textContent = noFit() ? "Nothing fits. Tap a box to cross it off." : "Pick a box on the scorecard.";
         out.push(p);
       }
     } else if (G.phase === "placed") {
@@ -397,7 +399,7 @@
         if (G.sheet[b.id] === 0) el.classList.add("scratched");
       } else if (G.phase === "counted" && !busy) {
         const v = C.boxScore(b.id, G.count, false);
-        val = String(v);
+        val = v ? String(v) : "✕";
         el.classList.add(v ? "can" : "zero");
         if (selected === b.id) el.classList.add("selected");
       } else if (odds) {
@@ -408,7 +410,7 @@
       }
       if (G.call === b.id) el.classList.add("called");
       el.innerHTML = `<span class="bname">${b.name}${b.points ? `<i>${b.points}</i>` : ""}</span><span class="brule">${b.rule}</span><span class="bval">${val}</span>`;
-      el.setAttribute("aria-label", `${b.name}: ${b.rule}. ${filled ? "Scored " + G.sheet[b.id] : val ? "Would score " + val : "Open"}`);
+      el.setAttribute("aria-label", `${b.name}: ${b.rule}. ${filled ? "Scored " + G.sheet[b.id] : val === "✕" ? "Tap to cross off" : val ? "Would score " + val : "Open"}`);
       el.addEventListener("click", () => pickBox(b.id));
       return el;
     };
@@ -419,6 +421,7 @@
     const sum = document.createElement("div");
     sum.className = "sum";
     sum.innerHTML = `<span>Upper</span><b>${t.upper + t.bonus}</b><span>Lower</span><b>${t.lower}</b><span>Total</span><b>${t.total}</b>`;
+    $("sheet").classList.toggle("no-fit", noFit() && !busy);
     $("upper").replaceChildren(...upper, bonus, sum);
     $("lower").replaceChildren(...C.BOXES.filter((b) => b.section === "lower").map(mk));
   }

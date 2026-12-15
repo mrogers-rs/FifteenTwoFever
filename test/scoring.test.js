@@ -23,7 +23,7 @@ test("28 hand (jack not nobs)", () => {
 test("zero hand", () => {
   const c = cnt("2S 4H 6D 8C", "KS");
   assert.equal(c.total, 0);
-  assert.deepEqual(C.sayCount(c), ["Nineteen. Nothing there."]);
+  assert.deepEqual(C.sayCount(c), ["Nineteen. Nothing there"]);
 });
 
 test("fifteen-two, fifteen-four and a pair is six", () => {

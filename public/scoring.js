@@ -111,7 +111,7 @@
     return n;
   }
   function sayCount(c) {
-    if (!c.total) return ["Nineteen. Nothing there."];
+    if (!c.total) return ["Nineteen. Nothing there"];
     return c.steps.map((s, i) => say(s, i === 0 || s.kind === "fifteen"));
   }
 

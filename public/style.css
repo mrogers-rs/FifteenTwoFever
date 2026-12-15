@@ -359,3 +359,14 @@ button { font: inherit; color: inherit; }
 @keyframes wobble { 50% { transform: rotate(4deg) scale(1.06); } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; } }
 .slot .card:focus { outline: none; }
+
+/* Boxes the hand doesn't fit: tapping crosses them off */
+.box.zero .bval { color: var(--rust); opacity: .55; }
+.box.zero.selected { background: #f6dccf; border-color: var(--rust); box-shadow: 0 0 0 3px var(--rust); }
+.box.zero.selected .bval { opacity: 1; color: var(--rust); }
+.box.zero.selected .bname { text-decoration: line-through; text-decoration-color: var(--rust); text-decoration-thickness: 3px; }
+.box.zero.selected::after { content: ""; position: absolute; left: 6px; right: 6px; top: 50%; height: 3px; background: var(--rust); transform: rotate(-4deg); border-radius: 2px; }
+.sheet.no-fit .box.zero:not(.selected) { border-style: dashed; border-color: var(--rust); }
+.sheet.no-fit .box.zero .bval { opacity: .9; }
+.actions .pick { text-align: center; }
+.box.scratched .bname { text-decoration: line-through; text-decoration-color: var(--rust); text-decoration-thickness: 2px; opacity: .75; }
