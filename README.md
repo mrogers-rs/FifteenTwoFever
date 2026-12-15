@@ -5,9 +5,9 @@ A 12-turn solitaire card game that plays like Yahtzee and scores like cribbage, 
 Live: https://fifteentwofever.pages.dev/
 
 ## How it plays
-Each turn deals four cards from a fresh deck. Hold any of them and redraw the rest up to twice, then the cut card flips and the five cards are counted with standard cribbage rules (fifteens, pairs, runs, flush, nobs). The hand goes into one of 12 scorecard boxes. Before the first draw you can call your shot on a lower box: make it and it scores double, miss and it's scratched.
+Each turn deals four cards from a fresh deck. Hold any of them and redraw the rest up to twice, then two cut cards flip and the player picks one as the fifth card (about one hand in twenty, Papa Doc's Magic Flip picks the best card in the deck instead), and the five cards are counted with standard cribbage rules (fifteens, pairs, runs, flush, nobs). The hand goes into one of 12 scorecard boxes. Before the first draw you can call your shot on a lower box: make it and it scores double, miss and it's scratched.
 
-Each game costs 100 chips and pays by final score (140 gets your money back, 240+ pays 750). A 29 hand pays the progressive jackpot. The bankroll tops back up to 500 each new day. Chips, stats and a game in progress are saved on the device.
+Each game costs 100 chips and pays by final score (190 gets your money back, 290+ pays 750; tuned with `node tools/simulate.js <games> <cuts> <papa chance>`). A 29 hand pays the progressive jackpot. The bankroll tops back up to 500 each new day. Chips, stats and a game in progress are saved on the device.
 
 ## Files
 - `public/scoring.js`: cribbage counting, the scorecard boxes, payouts and the odds (hint) engine. Shared by the page, the worker and the tests.

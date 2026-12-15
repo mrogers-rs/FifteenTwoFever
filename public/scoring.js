@@ -156,14 +156,17 @@
     return { upper, bonus, lower, total: upper + bonus + lower };
   }
 
-  // Chips paid back by final score.
-  const PAYOUTS = [[240, 750], [200, 300], [170, 150], [140, 100], [110, 50], [0, 0]];
+  // Chips paid back by final score. Retuned for the two-card cut and Papa Doc's Magic Flip, which push
+  // scores up about 50 points: each line sits at the same percentile of simulated games as the original
+  // one-cut table (110 / 140 / 170 / 200 / 240), so the chips come back at the same rate. See tools/simulate.js.
+  const PAYOUTS = [[290, 750], [250, 300], [220, 150], [190, 100], [160, 50], [0, 0]];
   const payout = (score) => PAYOUTS.find(([min]) => score >= min)[1];
 
   // Chance of making each box (and average points) if the held cards are kept,
   // the rest are redrawn once (when a draw is left), and then the cut flips.
   // deck is the cards still available this turn.
-  function odds(held, deck, drawLeft, samples = 2500, rnd = Math.random) {
+  // With two cut cards, a box counts as made if either cut makes it, and points are the better of the two.
+  function odds(held, deck, drawLeft, samples = 2500, rnd = Math.random, cuts = 2) {
     const need = drawLeft ? 4 - held.length : 0;
     const made = {}, pts = {};
     BOXES.forEach((b) => { made[b.id] = 0; pts[b.id] = 0; });
@@ -171,15 +174,16 @@
     const n = d.length;
     for (let k = 0; k < samples; k++) {
       // Partial Fisher-Yates for need + 1 cards.
-      for (let i = 0; i <= need; i++) {
+      for (let i = 0; i < need + cuts; i++) {
         const j = i + Math.floor(rnd() * (n - i));
         const t = d[i]; d[i] = d[j]; d[j] = t;
       }
       const hand = held.concat(d.slice(0, need));
-      const c = count(hand, d[need]);
+      const cs = [];
+      for (let k2 = 0; k2 < cuts; k2++) cs.push(count(hand, d[need + k2]));
       for (const b of BOXES) {
-        if (boxMade(b.id, c)) made[b.id]++;
-        pts[b.id] += boxScore(b.id, c, false);
+        if (cs.some((c) => boxMade(b.id, c))) made[b.id]++;
+        pts[b.id] += Math.max(...cs.map((c) => boxScore(b.id, c, false)));
       }
     }
     const out = {};
@@ -187,7 +191,19 @@
     return out;
   }
 
-  const api = { RANKS, SUITS, SUIT_NAMES, value, newDeck, shuffle, count, sayCount, BOXES, BOX, boxScore, boxMade, totals,
+  // Papa Doc's pick: the cut card that puts the most points on the scorecard this turn.
+  // open is the list of open box ids; call is a called box or null. Ties go to the bigger count.
+  function bestCut(held, deck, open, call) {
+    let best = null;
+    for (const cut of deck) {
+      const c = count(held, cut);
+      const v = call ? boxScore(call, c, true) : Math.max(...open.map((id) => boxScore(id, c, false)));
+      if (!best || v > best.v || (v === best.v && c.total > best.total)) best = { v, total: c.total, cut };
+    }
+    return best.cut;
+  }
+
+  const api = { bestCut, RANKS, SUITS, SUIT_NAMES, value, newDeck, shuffle, count, sayCount, BOXES, BOX, boxScore, boxMade, totals,
     UPPER_BONUS_AT, UPPER_BONUS, PAYOUTS, payout, odds };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.Crib = api;

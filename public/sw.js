@@ -1,7 +1,7 @@
 // Offline support: the game shell is cached; the leaderboard API always goes to the network.
-const CACHE = "ftf-v4";
+const CACHE = "ftf-v5";
 const SHELL = ["./", "index.html", "style.css", "scoring.js", "sound.js", "game.js", "odds-worker.js", "mikerosoft-save.js",
-  "mikerosoft-home.svg", "icon.svg", "icon-192.png", "manifest.webmanifest"];
+  "mikerosoft-home.svg", "papa-doc.webp", "icon.svg", "icon-192.png", "manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

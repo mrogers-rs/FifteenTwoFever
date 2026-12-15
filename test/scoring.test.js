@@ -101,12 +101,22 @@ test("totals with upper bonus", () => {
 });
 
 test("payouts", () => {
-  assert.equal(C.payout(109), 0);
-  assert.equal(C.payout(110), 50);
-  assert.equal(C.payout(140), 100);
-  assert.equal(C.payout(199), 150);
-  assert.equal(C.payout(239), 300);
-  assert.equal(C.payout(240), 750);
+  assert.equal(C.payout(159), 0);
+  assert.equal(C.payout(160), 50);
+  assert.equal(C.payout(190), 100);
+  assert.equal(C.payout(249), 150);
+  assert.equal(C.payout(289), 300);
+  assert.equal(C.payout(290), 750);
+});
+
+test("Papa Doc picks the best cut", () => {
+  const held = hand("5S 5H 5D JC");
+  const deck = C.newDeck().filter((c) => !held.some((h) => h.r === c.r && h.s === c.s));
+  const best = C.bestCut(held, deck, C.BOXES.map((b) => b.id), null);
+  assert.deepEqual(best, card("5C")); // the 29
+  // With a called shot he picks a card that makes it.
+  const pick = C.bestCut(hand("3S 4H 4D KC"), [card("9C"), card("5S"), card("QH")], ["fullCount", "doubleRun"], "doubleRun");
+  assert.deepEqual(pick, card("5S"));
 });
 
 test("odds are probabilities", () => {

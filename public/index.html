@@ -59,8 +59,8 @@
       <div class="table">
         <div class="cut-row">
           <div class="cut-slot">
-            <small>Cut</small>
-            <div class="card-slot" id="cut"></div>
+            <small id="cut-label">Cut</small>
+            <div class="cuts" id="cut"></div>
           </div>
           <div class="talk" id="talk" aria-live="polite"></div>
         </div>
@@ -132,12 +132,14 @@
   <section class="screen" id="rules" hidden>
     <h2 class="big-title">How to Play</h2>
     <div class="panel prose">
-      <p><b>Twelve turns, twelve boxes.</b> Each turn deals four cards from a fresh deck. Tap cards to hold them, then draw new cards for the rest. You get two draws. Then the cut card flips, and the five cards are counted like a cribbage hand.</p>
+      <p><b>Twelve turns, twelve boxes.</b> Each turn deals four cards from a fresh deck. Tap cards to hold them, then draw new cards for the rest. You get two draws. Then you pick a cut card, and the five cards are counted like a cribbage hand.</p>
+      <p><b>Two cut cards.</b> When you're done drawing, two cut cards flip over. Tap the one you want as your fifth card. Each one shows what your hand would count with it.</p>
+      <p><b>Papa Doc's Magic Flip.</b> Every so often (about one hand in twenty) Papa Doc steps in at the cut and picks the very best card in the deck for you.</p>
       <p><b>Put the hand in one open box.</b> Every box gets filled once. If the hand doesn't fit the box, it's scratched for zero.</p>
       <p><b>Upper boxes</b> count one part of the hand: fifteens, pairs, runs, or flush and nobs. Get 14 or more up top and you earn a <b>30-point bonus</b>.</p>
       <p><b>Lower boxes</b> pay fixed points when you make them, from Fifteen-Six (15) up to the Five-Card Run (50). Full Count takes the whole count of any hand.</p>
       <p><b>Call your shot.</b> Before your first draw, you can name a lower box. Make it and it scores <b>double</b>. Miss and that box is scratched.</p>
-      <p><b>Chips.</b> Each game costs 100 chips and pays by final score. 140 gets your money back, 200 pays 300, and 240 or better pays 750. A 29 hand wins the jackpot, no matter where you put it. If you run low, the bankroll tops back up to 500 each morning.</p>
+      <p><b>Chips.</b> Each game costs 100 chips and pays by final score. 190 gets your money back, 250 pays 300, and 290 or better pays 750. A 29 hand wins the jackpot, no matter where you put it. If you run low, the bankroll tops back up to 500 each morning.</p>
       <p><b>The leaderboard</b> keeps everyone's best game. Your scores go up under the name you pick.</p>
     </div>
     <div class="menu"><button class="btn" data-back type="button">Back</button></div>

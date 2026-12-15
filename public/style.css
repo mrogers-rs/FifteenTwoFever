@@ -385,3 +385,22 @@ button { font: inherit; color: inherit; }
 .mini-chip { display: inline-block; width: 18px; height: 18px; margin-right: 6px; vertical-align: -1px; border-radius: 50%;
   background: radial-gradient(circle, var(--cream) 0 30%, var(--rust) 31% 46%, transparent 47%), repeating-conic-gradient(var(--rust) 0 30deg, var(--cream) 30deg 45deg);
   box-shadow: 0 0 0 1.5px var(--wood-dark); }
+
+/* Two cut cards */
+.cut-row { grid-template-columns: auto 1fr; }
+.cuts { display: flex; gap: 8px; }
+.cuts .card-slot { width: calc(var(--cw) * .82); position: relative; }
+.cuts .card-slot.unchosen { opacity: .35; transform: scale(.9); }
+.cuts .card-slot .card { cursor: pointer; }
+.cuts .card-slot.chosen .card, .cuts .card-slot.unchosen .card { cursor: default; }
+.cut-tag { position: absolute; left: 50%; bottom: -12px; transform: translateX(-50%); white-space: nowrap; font-family: var(--btn); font-size: 14px;
+  background: var(--wood-dark); color: var(--cream); padding: 2px 8px; border-radius: 99px; pointer-events: none; }
+.cut-tag.makes { background: var(--avocado); }
+.cuts:not(.papa) .card-slot:has(.cut-tag) .card { box-shadow: 0 0 0 3px var(--orange), 0 6px 12px rgba(0,0,0,.25); animation: flip .35s ease-out both, nudge 1.6s 1s ease-in-out infinite; }
+.talk { min-height: calc(var(--cw) * .82 * 1.4 + 20px); }
+.papa-mini { width: calc(var(--cw) * .82); aspect-ratio: 5 / 7; border-radius: 12px; overflow: hidden; border: 3px solid var(--gold); box-shadow: 0 0 18px rgba(227,168,43,.7); }
+.papa-mini img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 15%; display: block; }
+.splash.papa { background: repeating-conic-gradient(from 0deg at 50% 45%, rgba(111,125,43,.9) 0 10deg, rgba(227,168,43,.9) 10deg 20deg, rgba(221,107,32,.9) 20deg 30deg, rgba(168,67,30,.9) 30deg 40deg); }
+.splash.papa .splash-text { font-size: clamp(40px, 11vw, 80px); line-height: 1; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 14px; transform: rotate(-3deg); color: var(--cream); }
+.papa-photo { width: min(52vw, 260px); aspect-ratio: 3 / 4; object-fit: cover; border-radius: 22px; border: 6px solid var(--cream); box-shadow: 0 0 0 5px var(--wood-dark), 0 16px 40px rgba(0,0,0,.5); animation: wobble 1.2s ease-in-out infinite; }
+@keyframes nudge { 50% { transform: translateY(-5px); } }

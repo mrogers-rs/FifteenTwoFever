@@ -102,6 +102,9 @@
     G.drawsLeft = 2;
     G.call = null;
     G.cut = null;
+    G.cuts = null;
+    G.cutPick = null;
+    G.papa = false;
     G.phase = "hold";
     G.count = null;
     selected = null;
@@ -116,14 +119,14 @@
   const callable = () => openBoxes().filter((b) => b.section === "lower" && b.id !== "fullCount");
 
   function toggleHold(i) {
-    if (G.phase !== "hold" || busy) return;
+    if (G.phase !== "hold" || busy || G.papa) return;
     G.held[i] = !G.held[i];
     Sfx.hold(G.held[i]);
     save(); render();
   }
 
   function draw() {
-    if (G.phase !== "hold" || !G.drawsLeft || G.held.every(Boolean)) return;
+    if (G.phase !== "hold" || G.papa || !G.drawsLeft || G.held.every(Boolean)) return;
     G.drawsLeft--;
     let n = 0;
     G.hand = G.hand.map((c, i) => (G.held[i] ? c : (Sfx.flip(0.06 * n++), G.deck.shift())));
@@ -131,9 +134,32 @@
     save(); render();
   }
 
+  const PAPA_CHANCE = 1 / 20;
+
+  // Flip the cut: two cards to choose from, or now and then Papa Doc's Magic Flip.
   function cut() {
-    if (G.phase !== "hold") return;
-    G.cut = G.deck.shift();
+    if (G.phase !== "hold" || G.papa) return;
+    if (Math.random() < PAPA_CHANCE) {
+      const best = C.bestCut(G.hand, G.deck, openBoxes().map((b) => b.id), G.call);
+      G.deck = G.deck.filter((c) => !same(c, best));
+      G.papa = true;
+      G.cuts = [best];
+      save();
+      papaSplash(best);
+      setTimeout(() => chooseCut(0), 2600);
+      return;
+    }
+    G.cuts = G.deck.splice(0, 2);
+    G.phase = "choose";
+    save();
+    Sfx.clunk();
+    render();
+  }
+
+  function chooseCut(i) {
+    if (!G || !G.cuts || !G.cuts[i] || G.cut) return;
+    G.cut = G.cuts[i];
+    G.cutPick = i;
     G.phase = "counted";
     G.count = C.count(G.hand, G.cut);
     const c = G.count;
@@ -141,9 +167,11 @@
     if (c.runLen === 5) S.stats.fiveRuns++;
     if (c.total >= 24) S.stats.fevers++;
     S.stats.bestHand = Math.max(S.stats.bestHand, c.total);
+    if (G.papa) S.stats.papa = (S.stats.papa || 0) + 1;
     G.hands.push(c.total);
     save();
-    Sfx.clunk();
+    if (!G.papa) Sfx.flip();
+    $("splash").hidden = true;
     playCount();
   }
 
@@ -262,12 +290,45 @@
 
   function renderCut() {
     const slot = $("cut");
-    const key = G.cut ? `${G.cut.r}-${G.cut.s}` : "back";
+    $("cut-label").textContent = G.papa ? "Papa Doc's pick" : G.phase === "choose" ? "Pick one" : "Cut";
+    const key = `${G.turn}|${G.phase}|${G.cutPick}|${(G.cuts || []).map((c) => c.r + "-" + c.s).join(",")}|${S.settings.fourColor}`;
     if (slot.dataset.key === key) return;
+    const wasChoose = slot.dataset.phase === "choose";
     slot.dataset.key = key;
-    const el = cardEl(G.cut);
-    if (G.cut) el.classList.add("flip-in");
-    slot.replaceChildren(el);
+    slot.dataset.phase = G.phase;
+    slot.classList.toggle("papa", !!G.papa);
+    if (G.papa && G.cuts) {
+      const card = cardEl(G.cuts[0]);
+      card.classList.add("flip-in");
+      const wrap = document.createElement("div"); wrap.className = "card-slot chosen"; wrap.append(card);
+      const doc = document.createElement("div"); doc.className = "papa-mini";
+      doc.innerHTML = `<img src="papa-doc.webp" alt="Papa Doc">`;
+      slot.replaceChildren(wrap, doc);
+      return;
+    }
+    if (!G.cuts) {
+      slot.replaceChildren(...[0, 1].map(() => { const w = document.createElement("div"); w.className = "card-slot"; w.append(cardEl(null)); return w; }));
+      return;
+    }
+    slot.replaceChildren(...G.cuts.map((c, i) => {
+      const w = document.createElement("div");
+      w.className = "card-slot";
+      const el = cardEl(c, { button: G.phase === "choose" });
+      if (G.phase === "choose" || !wasChoose) { el.classList.add("flip-in"); el.style.animationDelay = `${i * 120}ms`; }
+      w.append(el);
+      if (G.phase === "choose") {
+        const cc = C.count(G.hand, c);
+        const tag = document.createElement("span");
+        tag.className = "cut-tag" + (G.call && C.boxMade(G.call, cc) ? " makes" : "");
+        tag.textContent = G.call ? (C.boxMade(G.call, cc) ? "Makes it!" : `Counts ${cc.total}`) : `Counts ${cc.total}`;
+        w.append(tag);
+        el.addEventListener("click", () => { Sfx.unlock(); chooseCut(i); });
+        el.setAttribute("aria-label", el.getAttribute("aria-label") + `, hand would count ${cc.total}`);
+      } else {
+        w.classList.add(i === G.cutPick ? "chosen" : "unchosen");
+      }
+      return w;
+    }));
   }
 
   function renderHand() {
@@ -303,18 +364,23 @@
       counting.steps[counting.shown - 1].idx.forEach((i) => lit.add(i));
     }
     [...$("hand").children].forEach((w, i) => w.classList.toggle("lit", lit.has(i)));
-    $("cut").classList.toggle("lit", lit.has(4));
+    [...$("cut").querySelectorAll(".card-slot")].forEach((w) => w.classList.toggle("lit", lit.has(4) && w.classList.contains("chosen")));
   }
 
   function renderTalk() {
     const talk = $("talk");
-    if (G.phase === "hold") {
+    if (G.phase === "hold" && !G.papa) {
       const msg = G.drawsLeft === 2
         ? (G.held.some(Boolean) ? "Hold what you like, then <b>Draw</b>." : "Tap cards to <b>hold</b> them. Draw replaces the rest.")
         : G.drawsLeft === 1 ? "One more draw, or flip the cut." : "No draws left. Flip the cut!";
       talk.innerHTML = `<p class="hint">${msg}</p>`;
       return;
     }
+    if (G.phase === "choose") {
+      talk.innerHTML = `<p class="hint"><b>Two cut cards!</b> Tap the one you want as your fifth card.</p>`;
+      return;
+    }
+    if (!G.count) { talk.innerHTML = G.papa ? `<p class="hint"><b>Papa Doc</b> is picking your card…</p>` : ""; return; }
     const c = G.count;
     const lines = counting ? counting.lines.slice(0, counting.shown) : C.sayCount(c);
     const done = !counting || counting.shown >= counting.lines.length;
@@ -358,7 +424,7 @@
   function renderActions() {
     const a = $("actions");
     const out = [];
-    if (G.phase === "hold") {
+    if (G.phase === "hold" && !G.papa) {
       // Same three buttons in the same places all turn, so Draw never moves under his thumb.
       const canCall = G.drawsLeft === 2 && callable().length > 0;
       out.push(button(canCall ? (G.call ? "Change shot" : "Call your shot") : G.call ? "Shot is locked in" : "No shot this hand",
@@ -367,6 +433,11 @@
       out.push(button(G.drawsLeft ? `Draw <small>${G.drawsLeft} left</small>` : "Draw <small>none left</small>", "primary", draw,
         { disabled: allHeld || !G.drawsLeft }));
       out.push(button("Flip the cut", G.drawsLeft === 0 || allHeld ? "primary" : "", cut));
+    } else if (G.phase === "choose" || (G.phase === "hold" && G.papa)) {
+      const p = document.createElement("p");
+      p.className = "pick";
+      p.textContent = G.papa ? "Papa Doc's Magic Flip!" : "Tap a cut card.";
+      out.push(p);
     } else if (G.phase === "counted") {
       if (busy) out.push(button("Skip count", "", skipCount));
       else if (G.call) out.push(button("…", "", () => {}, { disabled: true }));
@@ -513,10 +584,24 @@
   function closeModal() { $("modal").hidden = true; }
   $("modal").addEventListener("click", (e) => { if (e.target === $("modal")) closeModal(); });
 
+  function papaSplash(card) {
+    const s = $("splash");
+    s.className = "splash papa";
+    $("splash-text").innerHTML = `<img class="papa-photo" src="papa-doc.webp" alt=""><span>Papa Doc's<br>Magic Flip!</span>`;
+    $("splash-sub").textContent = `He picked the ${cardName(card)} for you.`;
+    s.hidden = false;
+    Sfx.fever();
+    clearTimeout(splashTimer);
+    splashTimer = setTimeout(() => (s.hidden = true), 2500);
+    render();
+  }
+  const cardName = (c) => `${({ 1: "ace", 11: "jack", 12: "queen", 13: "king" })[c.r] || c.r} of ${C.SUIT_NAMES[c.s]}`;
+
   let splashTimer = 0;
   function splash(text, sub, kind) {
     const s = $("splash");
     $("splash-text").textContent = text;
+    $("splash-text").className = "splash-text";
     $("splash-sub").textContent = sub || "";
     s.className = "splash " + kind;
     s.hidden = false;
@@ -550,6 +635,7 @@
     if (S.game) {
       G = S.game;
       if (G.phase === "counted") { busy = false; counting = null; if (G.call) { place(G.call); } }
+      if (G.phase === "hold" && G.papa && G.cuts) setTimeout(() => chooseCut(0), 300);
       lastHandKeys = [null, null, null, null];
       show("game"); render();
     } else newGame();
@@ -599,7 +685,7 @@
       const max = i < arr.length - 1 ? arr[i + 1][0] - 1 : null;
       const pays = C.payout(min);
       const hit = r.score >= min && (max === null || r.score <= max);
-      const label = min === 0 ? "Under 110" : max === null ? `${min}+` : `${min}–${max}`;
+      const label = min === 0 ? `Under ${arr[1][0]}` : max === null ? `${min}+` : `${min}–${max}`;
       return `<div class="prow${hit ? " hit" : ""}"><span>${label}</span><b>${pays ? fmt(pays) : "0"}</b></div>`;
     }).join("");
     const net = r.paid - r.buyIn;
@@ -753,6 +839,7 @@
       ["Five-Card Runs", s.fiveRuns],
       ["Fever hands (24+)", s.fevers],
       ["Upper bonuses", s.bonuses],
+      ["Papa Doc flips", s.papa || 0],
       ["Shots made", s.shotsCalled ? `${s.shotsMade} of ${s.shotsCalled}` : "—"],
     ];
     $("stats-grid").innerHTML = rows.map(([k, v]) => `<div><small>${k}</small><b>${v}</b></div>`).join("");
@@ -818,6 +905,7 @@
     if (e.key >= "1" && e.key <= "4") toggleHold(Number(e.key) - 1);
     else if (e.key === "d" || e.key === "D") draw();
     else if (e.key === "c" || e.key === "C") cut();
+    else if (G.phase === "choose" && (e.key === "ArrowLeft" || e.key === "ArrowRight")) chooseCut(e.key === "ArrowLeft" ? 0 : 1);
     else if (e.key === "Enter" && G.phase === "placed") next();
     else if (e.key === " " && busy) { e.preventDefault(); skipCount(); }
   });
