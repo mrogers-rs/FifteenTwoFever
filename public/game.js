@@ -1,0 +1,741 @@
+// Fifteen-Two Fever: the game.
+(() => {
+  "use strict";
+  const C = window.Crib;
+  const $ = (id) => document.getElementById(id);
+  const KEY = "ftf:v1";
+  const BUY_IN = 100;
+  const JACKPOT_BASE = 5000;
+  const REFILL = 500;
+  const today = () => new Date().toLocaleDateString("en-CA");
+
+  // ---------- Saved state ----------
+  function fresh() {
+    return {
+      bankroll: REFILL,
+      jackpot: JACKPOT_BASE,
+      refillDay: today(),
+      player: { id: (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now()), name: "" },
+      settings: { sound: true, voice: false, fourColor: true, odds: false, autoCount: true },
+      stats: { played: 0, best: 0, total: 0, hands29: 0, fiveRuns: 0, fevers: 0, shotsCalled: 0, shotsMade: 0, bonuses: 0, chipsWon: 0, bestHand: 0 },
+      pending: [], // leaderboard submissions waiting for a connection
+      game: null,
+    };
+  }
+  let S;
+  try { S = Object.assign(fresh(), JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (e) { S = fresh(); }
+  S.settings = Object.assign(fresh().settings, S.settings);
+  S.stats = Object.assign(fresh().stats, S.stats);
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* private mode */ } };
+  Sfx.enabled = S.settings.sound;
+
+  // Daily refill: each new day the bankroll comes back up to 500.
+  let refillNote = "";
+  if (S.refillDay !== today()) {
+    if (S.bankroll < REFILL) { refillNote = `Good morning! Your bankroll is topped back up to ${REFILL} chips.`; S.bankroll = REFILL; }
+    S.refillDay = today();
+    save();
+  }
+
+  // ---------- Screens ----------
+  const screens = ["home", "game", "over", "board", "stats", "rules", "settings"];
+  let backTo = "home";
+  function show(id) {
+    if (id !== "game" && id !== "over" && ["board", "stats", "rules", "settings"].includes(id)) {
+      const cur = screens.find((s) => !$(s).hidden);
+      if (cur && !["board", "stats", "rules", "settings"].includes(cur)) backTo = cur;
+    }
+    screens.forEach((s) => ($(s).hidden = s !== id));
+    window.scrollTo(0, 0);
+    if (id === "home") renderHome();
+  }
+  document.querySelectorAll("[data-back]").forEach((b) => b.addEventListener("click", () => { show(backTo); if (backTo === "game") render(); }));
+
+  const fmt = (n) => n.toLocaleString("en-US");
+
+  // ---------- Cards ----------
+  function cardEl(c, opts = {}) {
+    const el = document.createElement(opts.button ? "button" : "div");
+    if (opts.button) el.type = "button";
+    if (!c) { el.className = "card back"; el.setAttribute("aria-label", "Face-down card"); return el; }
+    const red = c.s === 1 || c.s === 2;
+    el.className = `card suit${c.s}` + (S.settings.fourColor ? " four" : red ? " red" : "");
+    const r = C.RANKS[c.r], s = C.SUITS[c.s] + "\uFE0E";
+    const face = c.r > 10 ? `<span class="pip face">${r}</span>` : `<span class="pip">${s}</span>`;
+    el.innerHTML = `<span class="corner"><span class="rank">${r}</span><span class="cs">${s}</span></span>${face}`;
+    el.setAttribute("aria-label", `${r === "A" ? "Ace" : r === "J" ? "Jack" : r === "Q" ? "Queen" : r === "K" ? "King" : r} of ${C.SUIT_NAMES[c.s]}`);
+    return el;
+  }
+  const same = (a, b) => a && b && a.r === b.r && a.s === b.s;
+
+  // ---------- Game flow ----------
+  let G = null; // S.game
+  let busy = false; // during the count animation
+  let selected = null; // box picked, waiting for "Score it"
+  let counting = null; // { steps, shown, total, timer }
+  let oddsCache = null; // { key, odds }
+  let lastHandKeys = [null, null, null, null];
+
+  function newGame() {
+    let buyIn = BUY_IN;
+    if (S.bankroll < BUY_IN) buyIn = 0; // the house covers him when he's short
+    S.bankroll -= buyIn;
+    S.jackpot += 5;
+    G = S.game = {
+      turn: 0, sheet: {}, buyIn, deck: [], hand: [], held: [false, false, false, false], drawsLeft: 2,
+      call: null, cut: null, phase: "hold", spoken: [], shots: 0, shotsMade: 0, jackpotWon: 0, hands: [],
+    };
+    startTurn();
+    show("game");
+    render();
+    if (!buyIn) toast("You're short on chips, so the house is covering this buy-in.");
+  }
+
+  function startTurn() {
+    G.turn++;
+    G.deck = C.shuffle(C.newDeck());
+    G.hand = G.deck.splice(0, 4);
+    G.held = [false, false, false, false];
+    G.drawsLeft = 2;
+    G.call = null;
+    G.cut = null;
+    G.phase = "hold";
+    G.count = null;
+    selected = null;
+    oddsCache = null;
+    lastHandKeys = [null, null, null, null];
+    save();
+  }
+
+  const openBoxes = () => C.BOXES.filter((b) => typeof G.sheet[b.id] !== "number");
+  const callable = () => openBoxes().filter((b) => b.section === "lower" && b.id !== "fullCount");
+
+  function toggleHold(i) {
+    if (G.phase !== "hold" || busy) return;
+    G.held[i] = !G.held[i];
+    Sfx.tick();
+    save(); render();
+  }
+
+  function draw() {
+    if (G.phase !== "hold" || !G.drawsLeft || G.held.every(Boolean)) return;
+    G.drawsLeft--;
+    let n = 0;
+    G.hand = G.hand.map((c, i) => (G.held[i] ? c : (Sfx.flip(0.06 * n++), G.deck.shift())));
+    oddsCache = null;
+    save(); render();
+  }
+
+  function cut() {
+    if (G.phase !== "hold") return;
+    G.cut = G.deck.shift();
+    G.phase = "counted";
+    G.count = C.count(G.hand, G.cut);
+    const c = G.count;
+    if (c.total === 29) { G.jackpotWon = S.jackpot; S.bankroll += S.jackpot; S.stats.hands29++; S.jackpot = JACKPOT_BASE; }
+    if (c.runLen === 5) S.stats.fiveRuns++;
+    if (c.total >= 24) S.stats.fevers++;
+    S.stats.bestHand = Math.max(S.stats.bestHand, c.total);
+    G.hands.push(c.total);
+    save();
+    Sfx.clunk();
+    playCount();
+  }
+
+  // Walk the count one step at a time, highlighting the cards, the way it's said at the table.
+  function playCount() {
+    const c = G.count;
+    const lines = C.sayCount(c);
+    busy = true;
+    counting = { lines, shown: 0, steps: c.steps };
+    render();
+    if (S.settings.voice && "speechSynthesis" in window) {
+      try {
+        speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(lines.join(", ") + (c.total ? "." : ""));
+        u.rate = 0.95;
+        speechSynthesis.speak(u);
+      } catch (e) { /* no voice */ }
+    }
+    const step = () => {
+      if (!counting) return;
+      if (counting.shown >= lines.length) { finishCount(); return; }
+      counting.shown++;
+      Sfx.tick();
+      renderTalk(); renderHighlights();
+      counting.timer = setTimeout(step, S.settings.autoCount ? 750 : 750);
+    };
+    counting.timer = setTimeout(step, 550);
+  }
+
+  function skipCount() {
+    if (!counting) return;
+    clearTimeout(counting.timer);
+    counting.shown = counting.lines.length;
+    finishCount();
+  }
+
+  function finishCount() {
+    clearTimeout(counting && counting.timer);
+    busy = false;
+    const c = G.count;
+    renderTalk(); renderHighlights();
+    if (c.total === 29) splash("29!", `Jackpot! +${fmt(G.jackpotWon)} chips`, "jackpot");
+    else if (c.total >= 24) { splash("Fever!", `A ${c.total}-point hand`, "fever"); }
+    if (!G.call) setTimeout(() => { if ($("sheet").getBoundingClientRect().bottom > innerHeight + 4) $("sheet").scrollIntoView({ behavior: "smooth", block: "end" }); }, 350);
+    if (G.call) {
+      // A called shot goes straight into its box: double if made, scratched if not.
+      const made = C.boxMade(G.call, c);
+      setTimeout(() => {
+        if (made) { Sfx.chime(); if (c.total < 24) splash("Shot made!", `${C.BOX[G.call].name} pays ${C.BOX[G.call].points * 2}`, "made"); }
+        else { Sfx.miss(); if (c.total < 24) splash("Missed", `${C.BOX[G.call].name} is scratched`, "missed"); }
+        place(G.call);
+      }, c.total >= 24 ? 1400 : 250);
+    }
+    render();
+  }
+
+  function place(id) {
+    if (G.phase !== "counted" || typeof G.sheet[id] === "number") return;
+    const v = C.boxScore(id, G.count, G.call === id);
+    G.sheet[id] = v;
+    if (G.call) { S.stats.shotsCalled++; G.shots++; if (v > 0) { S.stats.shotsMade++; G.shotsMade++; } }
+    G.phase = "placed";
+    G.lastPlaced = id;
+    selected = null;
+    counting = null;
+    save();
+    render();
+    flashBox(id);
+  }
+
+  function next() {
+    if (G.phase !== "placed") return;
+    if (G.turn >= 12) { endGame(); return; }
+    startTurn();
+    render();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    G.hand.forEach((_, i) => Sfx.flip(i * 0.08));
+  }
+
+  function endGame() {
+    const t = C.totals(G.sheet);
+    const paid = C.payout(t.total);
+    S.bankroll += paid;
+    const st = S.stats;
+    st.played++; st.total += t.total; st.best = Math.max(st.best, t.total); st.chipsWon += paid;
+    if (t.bonus) st.bonuses++;
+    const result = { score: t.total, totals: t, paid, buyIn: G.buyIn, sheet: Object.assign({}, G.sheet), jackpotWon: G.jackpotWon, newBest: t.total >= st.best && st.played > 0 };
+    S.lastResult = result;
+    S.game = G = null;
+    S.pending.push({ player: S.player.id, score: t.total, sheet: result.sheet, at: Date.now() });
+    save();
+    renderOver(result);
+    show("over");
+    if (paid >= 300) Sfx.coins(16); else if (paid) Sfx.coins(6);
+    submitPending();
+  }
+
+  // ---------- Rendering: game ----------
+  function render() {
+    if (!G) return;
+    const t = C.totals(G.sheet);
+    $("turn").textContent = `${G.turn}/12`;
+    $("score").textContent = t.total;
+    $("chips").textContent = fmt(S.bankroll);
+    renderCut();
+    renderHand();
+    renderTalk();
+    renderShot();
+    renderActions();
+    renderSheet();
+    renderHighlights();
+    if (S.settings.odds && G.phase === "hold") requestOdds();
+  }
+
+  function renderCut() {
+    const slot = $("cut");
+    const key = G.cut ? `${G.cut.r}-${G.cut.s}` : "back";
+    if (slot.dataset.key === key) return;
+    slot.dataset.key = key;
+    const el = cardEl(G.cut);
+    if (G.cut) el.classList.add("flip-in");
+    slot.replaceChildren(el);
+  }
+
+  function renderHand() {
+    const hand = $("hand");
+    if (hand.children.length !== 4) {
+      hand.replaceChildren(...[0, 1, 2, 3].map((i) => {
+        const wrap = document.createElement("div");
+        wrap.className = "slot";
+        wrap.addEventListener("click", () => toggleHold(i));
+        return wrap;
+      }));
+    }
+    G.hand.forEach((c, i) => {
+      const wrap = hand.children[i];
+      const key = `${c.r}-${c.s}-${G.turn}`;
+      if (lastHandKeys[i] !== key || !wrap.firstChild) {
+        const el = cardEl(c, { button: true });
+        el.classList.add("flip-in");
+        el.style.animationDelay = `${i * 60}ms`;
+        wrap.replaceChildren(el, Object.assign(document.createElement("span"), { className: "held-tag", textContent: "HELD" }));
+        lastHandKeys[i] = key;
+      }
+      const held = G.phase === "hold" && G.held[i];
+      wrap.classList.toggle("held", held);
+      wrap.classList.toggle("locked", G.phase !== "hold");
+      wrap.firstChild.setAttribute("aria-pressed", String(held));
+    });
+  }
+
+  function renderHighlights() {
+    const lit = new Set();
+    if (busy && counting && counting.shown > 0 && counting.shown <= counting.steps.length) {
+      counting.steps[counting.shown - 1].idx.forEach((i) => lit.add(i));
+    }
+    [...$("hand").children].forEach((w, i) => w.classList.toggle("lit", lit.has(i)));
+    $("cut").classList.toggle("lit", lit.has(4));
+  }
+
+  function renderTalk() {
+    const talk = $("talk");
+    if (G.phase === "hold") {
+      const msg = G.drawsLeft === 2
+        ? (G.held.some(Boolean) ? "Hold what you like, then <b>Draw</b>." : "Tap cards to <b>hold</b> them. Draw replaces the rest.")
+        : G.drawsLeft === 1 ? "One more draw, or flip the cut." : "No draws left. Flip the cut!";
+      talk.innerHTML = `<p class="hint">${msg}</p>`;
+      return;
+    }
+    const c = G.count;
+    const lines = counting ? counting.lines.slice(0, counting.shown) : C.sayCount(c);
+    const done = !counting || counting.shown >= counting.lines.length;
+    talk.innerHTML = `<p class="say">${lines.map((l, i) => `<span>${i === 0 ? l[0].toUpperCase() + l.slice(1) : l}</span>`).join(", ")}${done && lines.length ? "." : "…"}</p>` +
+      (done ? `<p class="total"><span>Hand counts</span> <b class="roll" data-to="${c.total}">${c.total}</b></p>` : "");
+    if (done) rollNumber(talk.querySelector(".roll"));
+  }
+
+  function rollNumber(el) {
+    if (!el || el.dataset.rolled) return;
+    el.dataset.rolled = "1";
+    const to = Number(el.dataset.to);
+    if (!to) return;
+    let n = 0;
+    const steps = Math.min(to, 12);
+    const iv = setInterval(() => {
+      n++;
+      el.textContent = Math.round((to * n) / steps);
+      if (n >= steps) clearInterval(iv);
+    }, 40);
+  }
+
+  function renderShot() {
+    const b = $("shot-banner");
+    if (!G.call) { b.hidden = true; return; }
+    const box = C.BOX[G.call];
+    b.hidden = false;
+    b.innerHTML = `<span class="shot-label">Shot called</span> <b>${box.name}</b> <span>pays ${box.points * 2}</span>`;
+  }
+
+  function button(label, cls, fn, opts = {}) {
+    const el = document.createElement("button");
+    el.type = "button";
+    el.className = "btn " + cls;
+    el.innerHTML = label;
+    if (opts.disabled) el.disabled = true;
+    el.addEventListener("click", () => { Sfx.unlock(); fn(); });
+    return el;
+  }
+
+  function renderActions() {
+    const a = $("actions");
+    const out = [];
+    if (G.phase === "hold") {
+      if (G.drawsLeft === 2 && callable().length) {
+        out.push(button(G.call ? "Change shot" : "Call your shot", "gold", openCallSheet));
+      }
+      if (G.drawsLeft > 0) {
+        const allHeld = G.held.every(Boolean);
+        out.push(button(`Draw <small>${G.drawsLeft} left</small>`, "primary", draw, { disabled: allHeld }));
+      }
+      out.push(button("Flip the cut", G.drawsLeft === 0 || G.held.every(Boolean) ? "primary" : "", cut));
+    } else if (G.phase === "counted") {
+      if (busy) out.push(button("Skip count", "", skipCount));
+      else if (G.call) out.push(button("…", "", () => {}, { disabled: true }));
+      else if (selected) {
+        const v = C.boxScore(selected, G.count, false);
+        out.push(button(v ? `Score ${v} in ${C.BOX[selected].name}` : `Scratch ${C.BOX[selected].name}`, v ? "primary wide" : "danger wide", () => place(selected)));
+      } else {
+        const p = document.createElement("p");
+        p.className = "pick";
+        p.textContent = "Pick a box on the scorecard.";
+        out.push(p);
+      }
+    } else if (G.phase === "placed") {
+      out.push(button(G.turn >= 12 ? "Cash out" : "Next hand", "primary wide", next));
+    }
+    a.replaceChildren(...out);
+  }
+
+  function renderSheet() {
+    const showOdds = S.settings.odds && G.phase === "hold";
+    $("btn-odds").setAttribute("aria-pressed", String(S.settings.odds));
+    $("btn-odds").textContent = S.settings.odds ? "Hide odds" : "Show odds";
+    const odds = showOdds && oddsCache && oddsCache.key === oddsKey() ? oddsCache.odds : null;
+    const t = C.totals(G.sheet);
+    const mk = (b) => {
+      const el = document.createElement("button");
+      el.type = "button";
+      el.className = "box";
+      el.dataset.id = b.id;
+      const filled = typeof G.sheet[b.id] === "number";
+      let val = "", sub = b.points ? `${b.points}` : "";
+      if (filled) {
+        val = String(G.sheet[b.id]);
+        el.classList.add("filled");
+        if (G.sheet[b.id] === 0) el.classList.add("scratched");
+      } else if (G.phase === "counted" && !busy) {
+        const v = C.boxScore(b.id, G.count, false);
+        val = String(v);
+        el.classList.add(v ? "can" : "zero");
+        if (selected === b.id) el.classList.add("selected");
+      } else if (odds) {
+        const o = odds[b.id];
+        val = b.points ? `${Math.round(o.chance * 100)}%` : `~${o.avg.toFixed(1)}`;
+        el.classList.add("odds");
+        if (b.points) el.style.setProperty("--p", o.chance);
+      }
+      if (G.call === b.id) el.classList.add("called");
+      el.innerHTML = `<span class="bname">${b.name}${b.points ? `<i>${b.points}</i>` : ""}</span><span class="brule">${b.rule}</span><span class="bval">${val}</span>`;
+      el.setAttribute("aria-label", `${b.name}: ${b.rule}. ${filled ? "Scored " + G.sheet[b.id] : val ? "Would score " + val : "Open"}`);
+      el.addEventListener("click", () => pickBox(b.id));
+      return el;
+    };
+    const upper = C.BOXES.filter((b) => b.section === "upper").map(mk);
+    const bonus = document.createElement("div");
+    bonus.className = "bonus" + (t.bonus ? " got" : "");
+    bonus.innerHTML = `<span>Upper ${t.upper}/${C.UPPER_BONUS_AT}</span><b>${t.bonus ? "+30 bonus!" : "Bonus +30"}</b>`;
+    const sum = document.createElement("div");
+    sum.className = "sum";
+    sum.innerHTML = `<span>Upper</span><b>${t.upper + t.bonus}</b><span>Lower</span><b>${t.lower}</b><span>Total</span><b>${t.total}</b>`;
+    $("upper").replaceChildren(...upper, bonus, sum);
+    $("lower").replaceChildren(...C.BOXES.filter((b) => b.section === "lower").map(mk));
+  }
+
+  function pickBox(id) {
+    if (!G || G.phase !== "counted" || busy || G.call || typeof G.sheet[id] === "number") return;
+    Sfx.tick();
+    if (selected === id) { place(id); return; } // second tap scores it
+    selected = id;
+    renderSheet(); renderActions();
+  }
+
+  function flashBox(id) {
+    const el = document.querySelector(`.box[data-id="${id}"]`);
+    if (el) { el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
+  }
+
+  // ---------- Call your shot ----------
+  function openCallSheet() {
+    const list = document.createElement("div");
+    list.className = "call-list";
+    const odds = oddsCache && oddsCache.key === oddsKey() ? oddsCache.odds : null;
+    callable().forEach((b) => {
+      const el = button(`<span>${b.name}</span><small>${b.rule}</small><b>${b.points * 2}</b>${odds ? `<em>${Math.round(odds[b.id].chance * 100)}% with these holds</em>` : ""}`,
+        "call-opt" + (G.call === b.id ? " on" : ""), () => { G.call = b.id; save(); closeModal(); render(); Sfx.clunk(); });
+      list.appendChild(el);
+    });
+    const foot = document.createElement("div");
+    foot.className = "modal-foot";
+    if (G.call) foot.appendChild(button("Take back the call", "", () => { G.call = null; save(); closeModal(); render(); }));
+    foot.appendChild(button("Never mind", "", closeModal));
+    modal("Call your shot", [
+      Object.assign(document.createElement("p"), { className: "modal-note", textContent: "Make it and it scores double. Miss and it's scratched. You can change your mind until you draw." }),
+      list, foot,
+    ]);
+    if (!odds) requestOdds(() => { if (!$("modal").hidden) openCallSheet(); });
+  }
+
+  // ---------- Odds (computed in a worker so the screen never stalls) ----------
+  let worker = null, oddsWaiting = [];
+  const oddsKey = () => G ? `${G.turn}|${G.drawsLeft}|${G.hand.map((c, i) => (G.held[i] ? `${c.r}${c.s}` : "_")).join(",")}` : "";
+  function requestOdds(cb) {
+    if (!G || G.phase !== "hold") return;
+    const key = oddsKey();
+    if (oddsCache && oddsCache.key === key) { cb && cb(); return; }
+    if (cb) oddsWaiting.push(cb);
+    if (requestOdds.pending === key) return;
+    requestOdds.pending = key;
+    const held = G.hand.filter((_, i) => G.held[i]);
+    // Cards he's let go this turn don't come back; the unheld ones still in hand get replaced too.
+    const deck = G.deck.slice();
+    const msg = { key, held, deck, drawLeft: G.drawsLeft > 0 && held.length < 4 };
+    try {
+      if (!worker) {
+        worker = new Worker("odds-worker.js");
+        worker.onmessage = (e) => {
+          requestOdds.pending = null;
+          if (!G || e.data.key !== oddsKey()) return;
+          oddsCache = { key: e.data.key, odds: e.data.odds };
+          renderSheet();
+          const w = oddsWaiting; oddsWaiting = []; w.forEach((f) => f());
+        };
+      }
+      worker.postMessage(msg);
+    } catch (e) {
+      setTimeout(() => {
+        requestOdds.pending = null;
+        oddsCache = { key, odds: C.odds(held, deck, msg.drawLeft, 1500) };
+        renderSheet();
+        const w = oddsWaiting; oddsWaiting = []; w.forEach((f) => f());
+      }, 0);
+    }
+  }
+  $("btn-odds").addEventListener("click", () => {
+    S.settings.odds = !S.settings.odds; save(); render();
+  });
+
+  // ---------- Modal, splash, toast ----------
+  function modal(title, body) {
+    $("modal-title").textContent = title;
+    $("modal-body").replaceChildren(...body);
+    $("modal").hidden = false;
+  }
+  function closeModal() { $("modal").hidden = true; }
+  $("modal").addEventListener("click", (e) => { if (e.target === $("modal")) closeModal(); });
+
+  let splashTimer = 0;
+  function splash(text, sub, kind) {
+    const s = $("splash");
+    $("splash-text").textContent = text;
+    $("splash-sub").textContent = sub || "";
+    s.className = "splash " + kind;
+    s.hidden = false;
+    if (kind === "fever" || kind === "jackpot") Sfx.fever();
+    clearTimeout(splashTimer);
+    splashTimer = setTimeout(() => (s.hidden = true), kind === "fever" || kind === "jackpot" ? 2200 : 1300);
+  }
+  $("splash").addEventListener("click", () => ($("splash").hidden = true));
+
+  function toast(text) {
+    const t = document.createElement("div");
+    t.className = "toast"; t.textContent = text;
+    document.body.appendChild(t);
+    setTimeout(() => t.remove(), 4200);
+  }
+
+  // ---------- Home ----------
+  function renderHome() {
+    $("home-bank").textContent = fmt(S.bankroll);
+    $("home-jackpot").textContent = fmt(S.jackpot);
+    const note = $("home-note");
+    note.hidden = !refillNote;
+    note.textContent = refillNote;
+    const btn = $("btn-play");
+    if (S.game) btn.innerHTML = `Resume game <small>Turn ${S.game.turn} of 12</small>`;
+    else btn.innerHTML = S.bankroll >= BUY_IN ? `Deal me in <small>${BUY_IN} chips</small>` : "Deal me in <small>The house is buying</small>";
+  }
+  $("btn-play").addEventListener("click", () => {
+    Sfx.unlock();
+    refillNote = "";
+    if (S.game) {
+      G = S.game;
+      if (G.phase === "counted") { busy = false; counting = null; if (G.call) { place(G.call); } }
+      lastHandKeys = [null, null, null, null];
+      show("game"); render();
+    } else newGame();
+  });
+  $("btn-board").addEventListener("click", () => openBoard());
+  $("btn-stats").addEventListener("click", () => { renderStats(); show("stats"); });
+  $("btn-rules").addEventListener("click", () => show("rules"));
+  $("btn-settings").addEventListener("click", () => { renderSettings(); show("settings"); });
+  $("btn-menu").addEventListener("click", () => {
+    const body = [
+      button("Keep playing", "primary", closeModal),
+      button("How to play", "", () => { closeModal(); show("rules"); }),
+      button("Settings", "", () => { closeModal(); renderSettings(); show("settings"); }),
+      button("Leaderboard", "", () => { closeModal(); openBoard(); }),
+      button("Home (game is saved)", "", () => { closeModal(); show("home"); }),
+    ];
+    const wrap = document.createElement("div"); wrap.className = "stack"; wrap.append(...body);
+    modal("Paused", [wrap]);
+  });
+
+  // ---------- Cash-out ----------
+  function renderOver(r) {
+    $("final-score").textContent = r.score;
+    $("breakdown").innerHTML = `<span>Upper ${r.totals.upper}</span><span>Bonus ${r.totals.bonus}</span><span>Lower ${r.totals.lower}</span>`;
+    $("payout-table").innerHTML = C.PAYOUTS.slice().reverse().map(([min], i, arr) => {
+      const max = i < arr.length - 1 ? arr[i + 1][0] - 1 : null;
+      const pays = C.payout(min);
+      const hit = r.score >= min && (max === null || r.score <= max);
+      const label = min === 0 ? "Under 110" : max === null ? `${min}+` : `${min}–${max}`;
+      return `<div class="prow${hit ? " hit" : ""}"><span>${label}</span><b>${pays ? fmt(pays) : "0"}</b></div>`;
+    }).join("");
+    const net = r.paid - r.buyIn;
+    $("paid").innerHTML = `<b>${r.paid ? `+${fmt(r.paid)} chips` : "No payout this time"}</b><small>${net >= 0 ? "Up" : "Down"} ${fmt(Math.abs(net))} on the game · Bankroll ${fmt(S.bankroll)}</small>` +
+      (r.jackpotWon ? `<small class="jp">Plus the 29 jackpot: ${fmt(r.jackpotWon)} chips!</small>` : "");
+    renderSubmit();
+  }
+
+  function renderSubmit(status) {
+    const el = $("submit");
+    if (!S.player.name) {
+      el.innerHTML = `<p>Put your score on the global leaderboard. What name should it show?</p>`;
+      const form = document.createElement("form");
+      form.className = "name-form";
+      form.innerHTML = `<input id="name-input" maxlength="16" autocomplete="nickname" placeholder="Your name" aria-label="Your name"><button class="btn primary" type="submit">Post it</button>`;
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const v = $("name-input").value.trim();
+        if (!v) return;
+        S.player.name = v.slice(0, 16); save();
+        renderSubmit("Posting…");
+        submitPending();
+      });
+      el.appendChild(form);
+      return;
+    }
+    el.innerHTML = `<p class="note">${status || ""}</p>`;
+  }
+
+  async function submitPending() {
+    if (!S.player.name || !S.pending.length) return;
+    const queue = S.pending.slice();
+    for (const p of queue) {
+      try {
+        const res = await fetch("/api/scores", {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ player: S.player.id, name: S.player.name, score: p.score, sheet: p.sheet }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok || res.status === 400) {
+          S.pending = S.pending.filter((x) => x !== p && x.at !== p.at);
+          save();
+          if (res.ok && !$("over").hidden && S.lastResult && p.score === S.lastResult.score) {
+            renderSubmit(`On the leaderboard as <b>${esc(S.player.name)}</b>: this game ranks <b>#${data.rank.week}</b> this week and <b>#${data.rank.all}</b> all time.`);
+          }
+        } else if (res.status === 429) {
+          setTimeout(submitPending, 21000); return;
+        } else throw new Error(res.status);
+      } catch (e) {
+        if (!$("over").hidden) renderSubmit("Couldn't reach the leaderboard. Your score will go up next time you're online.");
+        return;
+      }
+    }
+  }
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  window.addEventListener("online", submitPending);
+
+  $("btn-again").addEventListener("click", () => { Sfx.unlock(); newGame(); });
+  $("btn-over-home").addEventListener("click", () => show("home"));
+  $("btn-over-board").addEventListener("click", () => openBoard());
+
+  // ---------- Leaderboard ----------
+  let period = "all";
+  document.querySelectorAll(".tabs [data-period]").forEach((b) => b.addEventListener("click", () => {
+    period = b.dataset.period;
+    document.querySelectorAll(".tabs [data-period]").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
+    loadBoard();
+  }));
+  function openBoard() { show("board"); loadBoard(); submitPending(); }
+  async function loadBoard() {
+    const list = $("board-list");
+    list.innerHTML = `<p class="note">Loading…</p>`;
+    $("board-you").textContent = "";
+    try {
+      const res = await fetch(`/api/scores?period=${period}&player=${encodeURIComponent(S.player.id)}`);
+      if (!res.ok) throw new Error(res.status);
+      const d = await res.json();
+      if (!d.top.length) { list.innerHTML = `<p class="note">No scores yet${period === "week" ? " this week" : ""}. Be the first!</p>`; return; }
+      const myName = S.player.name;
+      list.innerHTML = `<ol class="lb">${d.top.map((r, i) =>
+        `<li class="${d.you && r.score === d.you.best && r.name === myName ? "me" : ""}"><span class="rk">${i + 1}</span><span class="nm">${esc(r.name)}</span><b>${r.score}</b></li>`).join("")}</ol>`;
+      $("board-you").innerHTML = d.you
+        ? `Your best${period === "week" ? " this week" : ""}: <b>${d.you.best}</b>, #${d.you.rank} of ${d.players} players.`
+        : `${d.players} player${d.players === 1 ? "" : "s"} so far. Finish a game to get on the board.`;
+    } catch (e) {
+      list.innerHTML = `<p class="note">Can't reach the leaderboard right now. Check your connection and try again.</p>`;
+    }
+  }
+  $("btn-name").addEventListener("click", () => {
+    const form = document.createElement("form");
+    form.className = "name-form";
+    form.innerHTML = `<input id="rename-input" maxlength="16" placeholder="Your name" aria-label="Your name">`;
+    form.querySelector("input").value = S.player.name;
+    const ok = button("Save", "primary", () => form.requestSubmit());
+    form.appendChild(ok);
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const v = $("rename-input").value.trim().slice(0, 16);
+      if (!v) return;
+      S.player.name = v; save(); closeModal();
+      try { await fetch("/api/scores", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ player: S.player.id, name: v }) }); } catch (err) { /* offline */ }
+      submitPending();
+      loadBoard();
+    });
+    modal("Your leaderboard name", [form]);
+    setTimeout(() => $("rename-input").focus(), 50);
+  });
+
+  // ---------- Stats ----------
+  function renderStats() {
+    const s = S.stats;
+    const rows = [
+      ["Games played", fmt(s.played)],
+      ["Best score", s.best || "—"],
+      ["Average score", s.played ? Math.round(s.total / s.played) : "—"],
+      ["Chip bankroll", fmt(S.bankroll)],
+      ["Best hand", s.bestHand || "—"],
+      ["29 hands", s.hands29],
+      ["Five-Card Runs", s.fiveRuns],
+      ["Fever hands (24+)", s.fevers],
+      ["Upper bonuses", s.bonuses],
+      ["Shots made", s.shotsCalled ? `${s.shotsMade} of ${s.shotsCalled}` : "—"],
+    ];
+    $("stats-grid").innerHTML = rows.map(([k, v]) => `<div><small>${k}</small><b>${v}</b></div>`).join("");
+  }
+
+  // ---------- Settings ----------
+  function renderSettings() {
+    const items = [
+      ["sound", "Sound effects", "Card flips, the slot clunk and the disco chime."],
+      ["voice", "Read the count aloud", "Says “fifteen-two, fifteen-four…” after each cut."],
+      ["fourColor", "Four-color deck", "Spades black, hearts red, diamonds blue, clubs green."],
+      ["odds", "Show odds on the scorecard", "The chance of making each box with the cards you're holding."],
+    ];
+    $("settings-list").replaceChildren(...items.map(([k, label, help]) => {
+      const row = document.createElement("label");
+      row.className = "setting";
+      row.innerHTML = `<span><b>${label}</b><small>${help}</small></span><input type="checkbox" role="switch">`;
+      const cb = row.querySelector("input");
+      cb.checked = !!S.settings[k];
+      cb.addEventListener("change", () => {
+        S.settings[k] = cb.checked; save();
+        if (k === "sound") { Sfx.enabled = cb.checked; Sfx.unlock(); Sfx.chime(); }
+        if (k === "voice" && cb.checked && "speechSynthesis" in window) speechSynthesis.speak(new SpeechSynthesisUtterance("Fifteen-two, fifteen-four, and a pair is six."));
+        if (k === "fourColor") lastHandKeys = [null, null, null, null], $("cut").dataset.key = "";
+      });
+      return row;
+    }));
+  }
+
+  // ---------- Start ----------
+  document.addEventListener("keydown", (e) => {
+    if ($("game").hidden || !G || !$("modal").hidden) return;
+    if (e.key >= "1" && e.key <= "4") toggleHold(Number(e.key) - 1);
+    else if (e.key === "d" || e.key === "D") draw();
+    else if (e.key === "c" || e.key === "C") cut();
+    else if (e.key === "Enter" && G.phase === "placed") next();
+    else if (e.key === " " && busy) { e.preventDefault(); skipCount(); }
+  });
+  $("talk").addEventListener("click", () => { if (busy) skipCount(); });
+
+  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+  show("home");
+  submitPending();
+
+  // For testing in the console: FTF.state
+  window.FTF = { get state() { return S; } };
+})();
