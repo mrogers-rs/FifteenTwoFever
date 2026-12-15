@@ -241,6 +241,9 @@
     save();
     render();
     flashBox(id);
+    // Deal the next hand on its own once the box has flashed (longer after a called shot's splash).
+    const turn = G.turn;
+    setTimeout(() => { if (G && G.phase === "placed" && G.turn === turn && $("modal").hidden) next(); }, G.call ? 1700 : G.turn >= 12 ? 1400 : 900);
   }
 
   function next() {
