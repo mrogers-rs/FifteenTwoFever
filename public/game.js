@@ -4,20 +4,14 @@
   const C = window.Crib;
   const $ = (id) => document.getElementById(id);
   const KEY = "ftf:v1";
-  const BUY_IN = 100;
-  const JACKPOT_BASE = 5000;
-  const REFILL = 500;
   const today = () => new Date().toLocaleDateString("en-CA");
 
   // ---------- Saved state ----------
   function fresh() {
     return {
-      bankroll: REFILL,
-      jackpot: JACKPOT_BASE,
-      refillDay: today(),
       player: { id: (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now()), name: "" },
       settings: { sound: true, music: true, voice: false, fourColor: true, odds: false, autoCount: true },
-      stats: { played: 0, best: 0, total: 0, hands29: 0, fiveRuns: 0, fevers: 0, shotsCalled: 0, shotsMade: 0, bonuses: 0, chipsWon: 0, bestHand: 0 },
+      stats: { played: 0, best: 0, total: 0, hands29: 0, fiveRuns: 0, fevers: 0, bonuses: 0, bestHand: 0 },
       pending: [], // leaderboard submissions waiting for a connection
       game: null,
     };
@@ -30,13 +24,8 @@
   Sfx.enabled = S.settings.sound;
   Sfx.music = S.settings.music;
 
-  // Daily refill: each new day the bankroll comes back up to 500.
-  let refillNote = "";
-  if (S.refillDay !== today()) {
-    if (S.bankroll < REFILL) { refillNote = `Good morning! Your bankroll is topped back up to ${REFILL} chips.`; S.bankroll = REFILL; }
-    S.refillDay = today();
-    save();
-  }
+  // Chips were removed from the game; drop them from older saves.
+  ["bankroll", "jackpot", "refillDay"].forEach((k) => delete S[k]);
 
   // ---------- Screens ----------
   const screens = ["home", "game", "over", "board", "stats", "rules", "settings"];
@@ -78,20 +67,15 @@
   let lastHandKeys = [null, null, null, null];
 
   function newGame() {
-    let buyIn = BUY_IN;
-    if (S.bankroll < BUY_IN) buyIn = 0; // the house covers him when he's short
-    S.bankroll -= buyIn;
-    S.jackpot += 5;
     G = S.game = {
-      turn: 0, sheet: {}, buyIn, deck: [], hand: [], held: [false, false, false, false], drawsLeft: 2,
-      call: null, cut: null, phase: "hold", spoken: [], shots: 0, shotsMade: 0, jackpotWon: 0, hands: [],
+      turn: 0, sheet: {}, deck: [], hand: [], held: [false, false, false, false], drawsLeft: 2,
+      cut: null, phase: "hold", hands: [],
     };
     startTurn();
     show("game");
     render();
     Sfx.shuffle();
     G.hand.forEach((_, i) => Sfx.flip(0.5 + i * 0.09));
-    if (!buyIn) toast("You're short on chips, so the house is covering this buy-in.");
   }
 
   function startTurn() {
@@ -100,7 +84,6 @@
     G.hand = G.deck.splice(0, 4);
     G.held = [false, false, false, false];
     G.drawsLeft = 2;
-    G.call = null;
     G.cut = null;
     G.cuts = null;
     G.cutPick = null;
@@ -116,7 +99,6 @@
   // True when the counted hand would score zero in every open box.
   const noFit = () => G && G.phase === "counted" && openBoxes().every((b) => !C.boxScore(b.id, G.count, false));
   const openBoxes = () => C.BOXES.filter((b) => typeof G.sheet[b.id] !== "number");
-  const callable = () => openBoxes().filter((b) => b.section === "lower" && b.id !== "fullCount");
 
   function toggleHold(i) {
     if (G.phase !== "hold" || busy || G.papa) return;
@@ -140,7 +122,7 @@
   function cut() {
     if (G.phase !== "hold" || G.papa) return;
     if (Math.random() < PAPA_CHANCE) {
-      const best = C.bestCut(G.hand, G.deck, openBoxes().map((b) => b.id), G.call);
+      const best = C.bestCut(G.hand, G.deck, openBoxes().map((b) => b.id), null);
       G.deck = G.deck.filter((c) => !same(c, best));
       G.papa = true;
       G.cuts = [best];
@@ -163,7 +145,7 @@
     G.phase = "counted";
     G.count = C.count(G.hand, G.cut);
     const c = G.count;
-    if (c.total === 29) { G.jackpotWon = S.jackpot; S.bankroll += S.jackpot; S.stats.hands29++; S.jackpot = JACKPOT_BASE; }
+    if (c.total === 29) S.stats.hands29++;
     if (c.runLen === 5) S.stats.fiveRuns++;
     if (c.total >= 24) S.stats.fevers++;
     S.stats.bestHand = Math.max(S.stats.bestHand, c.total);
@@ -213,37 +195,27 @@
     busy = false;
     const c = G.count;
     renderTalk(); renderHighlights();
-    if (c.total === 29) splash("29!", `Jackpot! +${fmt(G.jackpotWon)} chips`, "jackpot");
+    if (c.total === 29) splash("29!", "The perfect cribbage hand!", "jackpot");
     else if (c.total >= 24) { splash("Fever!", `A ${c.total}-point hand`, "fever"); }
-    if (!G.call) setTimeout(() => { if ($("sheet").getBoundingClientRect().bottom > innerHeight + 4) $("sheet").scrollIntoView({ behavior: "smooth", block: "end" }); }, 350);
-    if (G.call) {
-      // A called shot goes straight into its box: double if made, scratched if not.
-      const made = C.boxMade(G.call, c);
-      setTimeout(() => {
-        if (made) { Sfx.chime(); if (c.total < 24) splash("Shot made!", `${C.BOX[G.call].name} pays ${C.BOX[G.call].points * 2}`, "made"); }
-        else { Sfx.miss(); if (c.total < 24) splash("Missed", `${C.BOX[G.call].name} is scratched`, "missed"); }
-        place(G.call);
-      }, c.total >= 24 ? 1400 : 250);
-    }
+    setTimeout(() => { if ($("sheet").getBoundingClientRect().bottom > innerHeight + 4) $("sheet").scrollIntoView({ behavior: "smooth", block: "end" }); }, 350);
     render();
   }
 
   function place(id) {
     if (G.phase !== "counted" || typeof G.sheet[id] === "number") return;
-    const v = C.boxScore(id, G.count, G.call === id);
+    const v = C.boxScore(id, G.count, false);
     G.sheet[id] = v;
-    if (G.call) { S.stats.shotsCalled++; G.shots++; if (v > 0) { S.stats.shotsMade++; G.shotsMade++; } }
     G.phase = "placed";
     G.lastPlaced = id;
-    if (!G.call) { if (v > 0) Sfx.place(); else Sfx.cross(); }
+    if (v > 0) Sfx.place(); else Sfx.cross();
     selected = null;
     counting = null;
     save();
     render();
     flashBox(id);
-    // Deal the next hand on its own once the box has flashed (longer after a called shot's splash).
+    // Deal the next hand on its own once the box has flashed.
     const turn = G.turn;
-    setTimeout(() => { if (G && G.phase === "placed" && G.turn === turn && $("modal").hidden) next(); }, G.call ? 1700 : G.turn >= 12 ? 1400 : 900);
+    setTimeout(() => { if (G && G.phase === "placed" && G.turn === turn && $("modal").hidden) next(); }, G.turn >= 12 ? 1400 : 900);
   }
 
   function next() {
@@ -258,19 +230,18 @@
 
   function endGame() {
     const t = C.totals(G.sheet);
-    const paid = C.payout(t.total);
-    S.bankroll += paid;
+    const prevBest = S.stats.best;
     const st = S.stats;
-    st.played++; st.total += t.total; st.best = Math.max(st.best, t.total); st.chipsWon += paid;
+    st.played++; st.total += t.total; st.best = Math.max(st.best, t.total);
     if (t.bonus) st.bonuses++;
-    const result = { score: t.total, totals: t, paid, buyIn: G.buyIn, sheet: Object.assign({}, G.sheet), jackpotWon: G.jackpotWon, newBest: t.total >= st.best && st.played > 0 };
+    const result = { score: t.total, totals: t, sheet: Object.assign({}, G.sheet), newBest: t.total > prevBest, prevBest, best: st.best, hands29: G.hands.filter((h) => h === 29).length };
     S.lastResult = result;
     S.game = G = null;
     S.pending.push({ player: S.player.id, score: t.total, sheet: result.sheet, at: Date.now() });
     save();
     renderOver(result);
     show("over");
-    if (paid >= 300) Sfx.coins(16); else if (paid) Sfx.coins(6);
+    if (result.newBest) Sfx.coins(16); else Sfx.coins(6);
     submitPending();
   }
 
@@ -280,11 +251,10 @@
     const t = C.totals(G.sheet);
     $("turn").textContent = `${G.turn}/12`;
     $("score").textContent = t.total;
-    $("chips").textContent = fmt(S.bankroll);
+    $("best").textContent = S.stats.best || "—";
     renderCut();
     renderHand();
     renderTalk();
-    renderShot();
     renderActions();
     renderSheet();
     renderHighlights();
@@ -322,8 +292,8 @@
       if (G.phase === "choose") {
         const cc = C.count(G.hand, c);
         const tag = document.createElement("span");
-        tag.className = "cut-tag" + (G.call && C.boxMade(G.call, cc) ? " makes" : "");
-        tag.textContent = G.call ? (C.boxMade(G.call, cc) ? "Makes it!" : `Counts ${cc.total}`) : `Counts ${cc.total}`;
+        tag.className = "cut-tag";
+        tag.textContent = `Counts ${cc.total}`;
         w.append(tag);
         el.addEventListener("click", () => { Sfx.unlock(); chooseCut(i); });
         el.setAttribute("aria-label", el.getAttribute("aria-label") + `, hand would count ${cc.total}`);
@@ -406,14 +376,6 @@
     }, 40);
   }
 
-  function renderShot() {
-    const b = $("shot-banner");
-    if (!G.call) { b.hidden = true; return; }
-    const box = C.BOX[G.call];
-    b.hidden = false;
-    b.innerHTML = `<span class="shot-label">Shot called</span> <b>${box.name}</b> <span>pays ${box.points * 2}</span>`;
-  }
-
   function button(label, cls, fn, opts = {}) {
     const el = document.createElement("button");
     el.type = "button";
@@ -428,10 +390,7 @@
     const a = $("actions");
     const out = [];
     if (G.phase === "hold" && !G.papa) {
-      // Same three buttons in the same places all turn, so Draw never moves under his thumb.
-      const canCall = G.drawsLeft === 2 && callable().length > 0;
-      out.push(button(canCall ? (G.call ? "Change shot" : "Call your shot") : G.call ? "Shot is locked in" : "No shot this hand",
-        "gold wide", openCallSheet, { disabled: !canCall }));
+      // Same two buttons in the same places all turn, so Draw never moves under his thumb.
       const allHeld = G.held.every(Boolean);
       out.push(button(G.drawsLeft ? `Draw <small>${G.drawsLeft} left</small>` : "Draw <small>none left</small>", "primary", draw,
         { disabled: allHeld || !G.drawsLeft }));
@@ -443,7 +402,6 @@
       out.push(p);
     } else if (G.phase === "counted") {
       if (busy) out.push(button("Skip count", "", skipCount));
-      else if (G.call) out.push(button("…", "", () => {}, { disabled: true }));
       else if (selected) {
         const v = C.boxScore(selected, G.count, false);
         out.push(button(v ? `Score ${v} in ${C.BOX[selected].name}` : `✕ Cross off ${C.BOX[selected].name}`, v ? "primary wide" : "danger wide", () => place(selected)));
@@ -454,7 +412,7 @@
         out.push(p);
       }
     } else if (G.phase === "placed") {
-      out.push(button(G.turn >= 12 ? "Cash out" : "Next hand", "primary wide", next));
+      out.push(button(G.turn >= 12 ? "See the final count" : "Next hand", "primary wide", next));
     }
     a.replaceChildren(...out);
   }
@@ -487,7 +445,6 @@
         el.classList.add("odds");
         if (b.points) el.style.setProperty("--p", o.chance);
       }
-      if (G.call === b.id) el.classList.add("called");
       el.innerHTML = `<span class="bname">${b.name}${b.points ? `<i>${b.points}</i>` : ""}</span><span class="brule">${b.rule}</span><span class="bval">${val}</span>`;
       el.setAttribute("aria-label", `${b.name}: ${b.rule}. ${filled ? "Scored " + G.sheet[b.id] : val === "✕" ? "Tap to cross off" : val ? "Would score " + val : "Open"}`);
       el.addEventListener("click", () => pickBox(b.id));
@@ -506,7 +463,7 @@
   }
 
   function pickBox(id) {
-    if (!G || G.phase !== "counted" || busy || G.call || typeof G.sheet[id] === "number") return;
+    if (!G || G.phase !== "counted" || busy || typeof G.sheet[id] === "number") return;
     Sfx.tick();
     if (selected === id) { place(id); return; } // second tap scores it
     selected = id;
@@ -516,27 +473,6 @@
   function flashBox(id) {
     const el = document.querySelector(`.box[data-id="${id}"]`);
     if (el) { el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); }
-  }
-
-  // ---------- Call your shot ----------
-  function openCallSheet() {
-    const list = document.createElement("div");
-    list.className = "call-list";
-    const odds = oddsCache && oddsCache.key === oddsKey() ? oddsCache.odds : null;
-    callable().forEach((b) => {
-      const el = button(`<span>${b.name}</span><small>${b.rule}</small><b>${b.points * 2}</b>${odds ? `<em>${Math.round(odds[b.id].chance * 100)}% with these holds</em>` : ""}`,
-        "call-opt" + (G.call === b.id ? " on" : ""), () => { G.call = b.id; save(); closeModal(); render(); Sfx.clunk(); });
-      list.appendChild(el);
-    });
-    const foot = document.createElement("div");
-    foot.className = "modal-foot";
-    if (G.call) foot.appendChild(button("Take back the call", "", () => { G.call = null; save(); closeModal(); render(); }));
-    foot.appendChild(button("Never mind", "", closeModal));
-    modal("Call your shot", [
-      Object.assign(document.createElement("p"), { className: "modal-note", textContent: "Make it and it scores double. Miss and it's scratched. You can change your mind until you draw." }),
-      list, foot,
-    ]);
-    if (!odds) requestOdds(() => { if (!$("modal").hidden) openCallSheet(); });
   }
 
   // ---------- Odds (computed in a worker so the screen never stalls) ----------
@@ -623,21 +559,17 @@
 
   // ---------- Home ----------
   function renderHome() {
-    $("home-bank").textContent = fmt(S.bankroll);
-    $("home-jackpot").textContent = fmt(S.jackpot);
-    const note = $("home-note");
-    note.hidden = !refillNote;
-    note.textContent = refillNote;
+    $("home-best").textContent = S.stats.best || "—";
+    $("home-played").textContent = fmt(S.stats.played);
     const btn = $("btn-play");
     if (S.game) btn.innerHTML = `Resume game <small>Turn ${S.game.turn} of 12</small>`;
-    else btn.innerHTML = S.bankroll >= BUY_IN ? `Deal me in <small>${BUY_IN} chips</small>` : "Deal me in <small>The house is buying</small>";
+    else btn.innerHTML = "Deal me in";
   }
   $("btn-play").addEventListener("click", () => {
     Sfx.unlock();
-    refillNote = "";
     if (S.game) {
       G = S.game;
-      if (G.phase === "counted") { busy = false; counting = null; if (G.call) { place(G.call); } }
+      if (G.phase === "counted") { busy = false; counting = null; }
       if (G.phase === "hold" && G.papa && G.cuts) setTimeout(() => chooseCut(0), 300);
       lastHandKeys = [null, null, null, null];
       show("game"); render();
@@ -663,7 +595,7 @@
   function confirmQuit() {
     const wrap = document.createElement("div"); wrap.className = "stack";
     wrap.append(
-      Object.assign(document.createElement("p"), { className: "modal-note", textContent: G && G.buyIn ? `This game ends now with no payout. The ${BUY_IN}-chip buy-in isn't refunded, and the score doesn't go on the leaderboard.` : "This game ends now and the score doesn't go on the leaderboard." }),
+      Object.assign(document.createElement("p"), { className: "modal-note", textContent: "This game ends now, and the score doesn't count or go on the leaderboard." }),
       button("Yes, quit this game", "danger", quitGame),
       button("Keep playing", "primary", closeModal),
     );
@@ -677,23 +609,14 @@
     closeModal();
     Sfx.miss();
     show("home");
-    syncChips();
   }
 
   // ---------- Cash-out ----------
   function renderOver(r) {
     $("final-score").textContent = r.score;
     $("breakdown").innerHTML = `<span>Upper ${r.totals.upper}</span><span>Bonus ${r.totals.bonus}</span><span>Lower ${r.totals.lower}</span>`;
-    $("payout-table").innerHTML = C.PAYOUTS.slice().reverse().map(([min], i, arr) => {
-      const max = i < arr.length - 1 ? arr[i + 1][0] - 1 : null;
-      const pays = C.payout(min);
-      const hit = r.score >= min && (max === null || r.score <= max);
-      const label = min === 0 ? `Under ${arr[1][0]}` : max === null ? `${min}+` : `${min}–${max}`;
-      return `<div class="prow${hit ? " hit" : ""}"><span>${label}</span><b>${pays ? fmt(pays) : "0"}</b></div>`;
-    }).join("");
-    const net = r.paid - r.buyIn;
-    $("paid").innerHTML = `<b>${r.paid ? `+${fmt(r.paid)} chips` : "No payout this time"}</b><small>${net >= 0 ? "Up" : "Down"} ${fmt(Math.abs(net))} on the game · Bankroll ${fmt(S.bankroll)}</small>` +
-      (r.jackpotWon ? `<small class="jp">Plus the 29 jackpot: ${fmt(r.jackpotWon)} chips!</small>` : "");
+    $("paid").innerHTML = r.newBest ? `<b>New best score!</b><small>${r.prevBest ? `Beats your old best of ${r.prevBest}.` : "Your first game on the books."}</small>` : `<small>Your best: ${r.best}</small>`;
+    if (r.hands29) $("paid").innerHTML += `<small class="jp">Plus a 29 hand!</small>`;
     renderSubmit();
   }
 
@@ -725,13 +648,12 @@
       try {
         const res = await fetch("/api/scores", {
           method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ player: S.player.id, name: S.player.name, score: p.score, sheet: p.sheet, chips: S.bankroll }),
+          body: JSON.stringify({ player: S.player.id, name: S.player.name, score: p.score, sheet: p.sheet }),
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok || res.status === 400) {
           S.pending = S.pending.filter((x) => x !== p && x.at !== p.at);
           save();
-          if (res.ok) lastSynced = S.bankroll;
           if (res.ok && !$("over").hidden && S.lastResult && p.score === S.lastResult.score) {
             renderSubmit(`On the leaderboard as <b>${esc(S.player.name)}</b>: this game ranks <b>#${data.rank.week}</b> this week and <b>#${data.rank.all}</b> all time.`);
           }
@@ -744,67 +666,39 @@
       }
     }
   }
-  // Keep the Chip count board up to date with this device's bankroll.
-  let lastSynced = null;
-  async function syncChips() {
-    if (!S.player.name || lastSynced === S.bankroll) return;
-    const chips = S.bankroll;
-    try {
-      const res = await fetch("/api/scores", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ player: S.player.id, name: S.player.name, chips }) });
-      if (res.ok) lastSynced = chips;
-    } catch (e) { /* offline: try again later */ }
-  }
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  window.addEventListener("online", () => { submitPending(); syncChips(); });
+  window.addEventListener("online", submitPending);
 
   $("btn-again").addEventListener("click", () => { Sfx.unlock(); newGame(); });
   $("btn-over-home").addEventListener("click", () => show("home"));
   $("btn-over-board").addEventListener("click", () => openBoard());
 
   // ---------- Leaderboard ----------
-  let period = "all", kind = "scores";
-  const selectTab = (sel, b) => document.querySelectorAll(sel).forEach((x) => x.setAttribute("aria-selected", String(x === b)));
-  document.querySelectorAll(".tabs [data-kind]").forEach((b) => b.addEventListener("click", () => {
-    kind = b.dataset.kind; selectTab(".tabs [data-kind]", b);
-    $("period-tabs").hidden = kind !== "scores";
-    loadBoard();
-  }));
+  let period = "all";
   document.querySelectorAll(".tabs [data-period]").forEach((b) => b.addEventListener("click", () => {
-    period = b.dataset.period; selectTab(".tabs [data-period]", b);
+    period = b.dataset.period;
+    document.querySelectorAll(".tabs [data-period]").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
     loadBoard();
   }));
-  async function openBoard() { show("board"); await syncChips(); loadBoard(); submitPending(); }
+  function openBoard() { show("board"); loadBoard(); submitPending(); }
   let boardReq = 0;
   async function loadBoard() {
     const req = ++boardReq;
     const list = $("board-list");
     list.innerHTML = `<p class="note">Loading…</p>`;
     $("board-you").textContent = "";
-    const chips = kind === "chips";
     try {
-      const res = await fetch(`/api/scores?period=${chips ? "chips" : period}&player=${encodeURIComponent(S.player.id)}`);
+      const res = await fetch(`/api/scores?period=${period}&player=${encodeURIComponent(S.player.id)}`);
       if (!res.ok) throw new Error(res.status);
       const d = await res.json();
       if (req !== boardReq) return;
-      if (!d.top.length) {
-        list.innerHTML = `<p class="note">${chips ? "No chip counts yet." : `No scores yet${period === "week" ? " this week" : ""}.`} Be the first!</p>`;
-      } else {
-        const myName = S.player.name;
-        list.innerHTML = `<ol class="lb">${d.top.map((r, i) => {
-          const v = chips ? r.chips : r.score;
-          const me = d.you && r.name === myName && v === (chips ? d.you.chips : d.you.best);
-          return `<li class="${me ? "me" : ""}"><span class="rk">${i + 1}</span><span class="nm">${esc(r.name)}</span><b>${chips ? `<span class="mini-chip" aria-hidden="true"></span>${fmt(v)}` : v}</b></li>`;
-        }).join("")}</ol>`;
-      }
-      const you = $("board-you");
-      if (chips) {
-        you.innerHTML = d.you ? `Your chips: <b>${fmt(d.you.chips)}</b>, #${d.you.rank} of ${d.players} players.`
-          : S.player.name ? "Your chip count goes up after your next game." : "Finish a game and pick a name to get on the board.";
-      } else {
-        you.innerHTML = d.you
-          ? `Your best${period === "week" ? " this week" : ""}: <b>${d.you.best}</b>, #${d.you.rank} of ${d.players} players.`
-          : `${d.players} player${d.players === 1 ? "" : "s"} so far. Finish a game to get on the board.`;
-      }
+      if (!d.top.length) { list.innerHTML = `<p class="note">No scores yet${period === "week" ? " this week" : ""}. Be the first!</p>`; return; }
+      const myName = S.player.name;
+      list.innerHTML = `<ol class="lb">${d.top.map((r, i) =>
+        `<li class="${d.you && r.score === d.you.best && r.name === myName ? "me" : ""}"><span class="rk">${i + 1}</span><span class="nm">${esc(r.name)}</span><b>${r.score}</b></li>`).join("")}</ol>`;
+      $("board-you").innerHTML = d.you
+        ? `Your best${period === "week" ? " this week" : ""}: <b>${d.you.best}</b>, #${d.you.rank} of ${d.players} players.`
+        : `${d.players} player${d.players === 1 ? "" : "s"} so far. Finish a game to get on the board.`;
     } catch (e) {
       if (req === boardReq) list.innerHTML = `<p class="note">Can't reach the leaderboard right now. Check your connection and try again.</p>`;
     }
@@ -821,7 +715,7 @@
       const v = $("rename-input").value.trim().slice(0, 16);
       if (!v) return;
       S.player.name = v; save(); closeModal();
-      try { await fetch("/api/scores", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ player: S.player.id, name: v, chips: S.bankroll }) }); lastSynced = S.bankroll; } catch (err) { /* offline */ }
+      try { await fetch("/api/scores", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ player: S.player.id, name: v }) }); } catch (err) { /* offline */ }
       submitPending();
       loadBoard();
     });
@@ -836,14 +730,12 @@
       ["Games played", fmt(s.played)],
       ["Best score", s.best || "—"],
       ["Average score", s.played ? Math.round(s.total / s.played) : "—"],
-      ["Chip bankroll", fmt(S.bankroll)],
       ["Best hand", s.bestHand || "—"],
       ["29 hands", s.hands29],
       ["Five-Card Runs", s.fiveRuns],
       ["Fever hands (24+)", s.fevers],
       ["Upper bonuses", s.bonuses],
       ["Papa Doc flips", s.papa || 0],
-      ["Shots made", s.shotsCalled ? `${s.shotsMade} of ${s.shotsCalled}` : "—"],
     ];
     $("stats-grid").innerHTML = rows.map(([k, v]) => `<div><small>${k}</small><b>${v}</b></div>`).join("");
   }
@@ -917,7 +809,6 @@
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
   show("home");
   submitPending();
-  syncChips();
 
   // For testing in the console: FTF.state
   window.FTF = { get state() { return S; } };

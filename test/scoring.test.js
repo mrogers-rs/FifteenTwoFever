@@ -100,22 +100,13 @@ test("totals with upper bonus", () => {
   assert.equal(C.totals({ fifteens: 13 }).bonus, 0);
 });
 
-test("payouts", () => {
-  assert.equal(C.payout(159), 0);
-  assert.equal(C.payout(160), 50);
-  assert.equal(C.payout(190), 100);
-  assert.equal(C.payout(249), 150);
-  assert.equal(C.payout(289), 300);
-  assert.equal(C.payout(290), 750);
-});
-
 test("Papa Doc picks the best cut", () => {
   const held = hand("5S 5H 5D JC");
   const deck = C.newDeck().filter((c) => !held.some((h) => h.r === c.r && h.s === c.s));
   const best = C.bestCut(held, deck, C.BOXES.map((b) => b.id), null);
   assert.deepEqual(best, card("5C")); // the 29
-  // With a called shot he picks a card that makes it.
-  const pick = C.bestCut(hand("3S 4H 4D KC"), [card("9C"), card("5S"), card("QH")], ["fullCount", "doubleRun"], "doubleRun");
+  // He goes for the box worth the most: a 5 makes the double run (20) here.
+  const pick = C.bestCut(hand("3S 4H 4D KC"), [card("9C"), card("5S"), card("QH")], ["fullCount", "doubleRun"], null);
   assert.deepEqual(pick, card("5S"));
 });
 

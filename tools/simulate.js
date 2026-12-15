@@ -1,4 +1,5 @@
-// Simulates full games with a sensible strategy, to tune points and payouts.
+// Simulates full games with a sensible strategy, to tune point values. (It still models the
+// old Call Your Shot rule, which the game no longer has.)
 // node tools/simulate.js [games] [cuts]   (cuts = 1 or 2)
 const C = require("../public/scoring.js");
 const GAMES = Number(process.argv[2] || 2000), CUTS = Number(process.argv[3] || 2), PAPA = Number(process.argv[4] || 0); // PAPA: chance per hand of the Magic Flip
@@ -112,7 +113,5 @@ const mean = scores.reduce((a, b) => a + b, 0) / GAMES;
 const q = (p) => scores[Math.floor(p * (GAMES - 1))];
 console.log(`cuts=${CUTS} games=${GAMES} mean=${mean.toFixed(1)} p10=${q(.1)} p25=${q(.25)} p50=${q(.5)} p75=${q(.75)} p90=${q(.9)} p97=${q(.97)}`);
 console.log(`calls/game=${(calls / GAMES).toFixed(2)} made=${(callsMade / Math.max(1, calls) * 100).toFixed(0)}% bonus=${(bonus / GAMES * 100).toFixed(0)}% 29s=${j29}`);
-const ret = scores.reduce((a, s) => a + C.payout(s), 0) / GAMES;
-console.log(`chips back per 100 with current payouts: ${ret.toFixed(1)}`);
 for (const b of C.BOXES) console.log(`  ${b.id.padEnd(13)} avg ${(avg[b.id] / GAMES).toFixed(1).padStart(5)}  made ${(made[b.id] / GAMES * 100).toFixed(0)}%`);
 require("fs").writeFileSync(`/tmp/scores-${CUTS}-${PAPA}.json`, JSON.stringify(scores));

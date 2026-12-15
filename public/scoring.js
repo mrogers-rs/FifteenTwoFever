@@ -156,12 +156,6 @@
     return { upper, bonus, lower, total: upper + bonus + lower };
   }
 
-  // Chips paid back by final score. Retuned for the two-card cut and Papa Doc's Magic Flip, which push
-  // scores up about 50 points: each line sits at the same percentile of simulated games as the original
-  // one-cut table (110 / 140 / 170 / 200 / 240), so the chips come back at the same rate. See tools/simulate.js.
-  const PAYOUTS = [[290, 750], [250, 300], [220, 150], [190, 100], [160, 50], [0, 0]];
-  const payout = (score) => PAYOUTS.find(([min]) => score >= min)[1];
-
   // Chance of making each box (and average points) if the held cards are kept,
   // the rest are redrawn once (when a draw is left), and then the cut flips.
   // deck is the cards still available this turn.
@@ -204,7 +198,7 @@
   }
 
   const api = { bestCut, RANKS, SUITS, SUIT_NAMES, value, newDeck, shuffle, count, sayCount, BOXES, BOX, boxScore, boxMade, totals,
-    UPPER_BONUS_AT, UPPER_BONUS, PAYOUTS, payout, odds };
+    UPPER_BONUS_AT, UPPER_BONUS, odds };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.Crib = api;
 })(typeof self !== "undefined" ? self : this);
