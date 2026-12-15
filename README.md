@@ -17,7 +17,7 @@ Stats (games played, best score, 29 hands and more) and a game in progress are s
 - `test/`: scoring tests. Run `node --test test/*.test.js`.
 
 ## Leaderboard
-`GET /api/scores?period=all|week&player=<id>` returns the top 25 high scores (each player's best game) and the player's own best and rank. `POST /api/scores` with `{ player, name, score, sheet }` adds a finished game; the server re-adds the scorecard and rejects boxes that can't be real. `PUT /api/scores` with `{ player, name }` renames a player. Players are anonymous ids kept on the device with a display name they choose. Games finished offline are posted the next time the game is online.
+`GET /api/scores?period=all|week&player=<id>` returns the top 25 games (every game counts, so a player can hold several spots) and the player's own best and rank. `POST /api/scores` with `{ player, name, score, sheet }` adds a finished game; the server re-adds the scorecard and rejects boxes that can't be real. `PUT /api/scores` with `{ player, name }` renames a player. Players are anonymous ids kept on the device with a display name they choose. Games finished offline are posted the next time the game is online.
 
 ## Deploy
 Cloudflare Pages project `fifteentwofever`, deployed on every push to `main`.

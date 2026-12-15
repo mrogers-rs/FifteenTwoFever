@@ -404,3 +404,4 @@ button { font: inherit; color: inherit; }
 .splash.papa .splash-text { font-size: clamp(40px, 11vw, 80px); line-height: 1; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 14px; transform: rotate(-3deg); color: var(--cream); }
 .papa-photo { width: min(52vw, 260px); aspect-ratio: 3 / 4; object-fit: cover; border-radius: 22px; border: 6px solid var(--cream); box-shadow: 0 0 0 5px var(--wood-dark), 0 16px 40px rgba(0,0,0,.5); animation: wobble 1.2s ease-in-out infinite; }
 @keyframes nudge { 50% { transform: translateY(-5px); } }
+.lb .nm small { margin-left: 8px; font-weight: 400; font-size: 14px; color: var(--muted); }

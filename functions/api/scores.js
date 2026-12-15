@@ -39,20 +39,18 @@ function cleanName(s) {
   return s.replace(/[\u0000-\u001f\u007f<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 16);
 }
 
-async function board(db, since) {
+// Top games, every game counted (a player can hold several spots). mine flags the asking player's games.
+async function board(db, since, player) {
   const { results } = await db.prepare(
-    `SELECT name, score, created FROM (
-       SELECT name, score, created, ROW_NUMBER() OVER (PARTITION BY player ORDER BY score DESC, created ASC) AS rn
-       FROM scores WHERE created >= ?1)
-     WHERE rn = 1 ORDER BY score DESC, created ASC LIMIT ${LIMIT}`
-  ).bind(since).all();
-  return results;
+    `SELECT name, score, created, (player = ?2) AS mine FROM scores WHERE created >= ?1
+     ORDER BY score DESC, created ASC LIMIT ${LIMIT}`
+  ).bind(since, player || "").all();
+  return results.map((r) => ({ name: r.name, score: r.score, created: r.created, mine: !!r.mine }));
 }
 
+// Where a score would place among all games.
 async function rankOf(db, score, since) {
-  const row = await db.prepare(
-    `SELECT COUNT(*) AS n FROM (SELECT player, MAX(score) AS best FROM scores WHERE created >= ?1 GROUP BY player) WHERE best > ?2`
-  ).bind(since, score).first();
+  const row = await db.prepare(`SELECT COUNT(*) AS n FROM scores WHERE created >= ?1 AND score > ?2`).bind(since, score).first();
   return (row?.n || 0) + 1;
 }
 
@@ -60,15 +58,15 @@ export async function onRequestGet({ request, env }) {
   const url = new URL(request.url);
   const week = url.searchParams.get("period") === "week";
   const since = week ? Date.now() - WEEK : 0;
-  const top = await board(env.DB, since);
   const player = url.searchParams.get("player");
+  const top = await board(env.DB, since, player);
   let you = null;
   if (player) {
-    const best = await env.DB.prepare(`SELECT MAX(score) AS best FROM scores WHERE player = ?1 AND created >= ?2`).bind(player, since).first();
-    if (best && best.best != null) you = { best: best.best, rank: await rankOf(env.DB, best.best, since) };
+    const best = await env.DB.prepare(`SELECT MAX(score) AS best, COUNT(*) AS games FROM scores WHERE player = ?1 AND created >= ?2`).bind(player, since).first();
+    if (best && best.best != null) you = { best: best.best, games: best.games, rank: await rankOf(env.DB, best.best, since) };
   }
-  const players = await env.DB.prepare(`SELECT COUNT(DISTINCT player) AS n FROM scores WHERE created >= ?1`).bind(since).first();
-  return json({ period: week ? "week" : "all", top, you, players: players?.n || 0 });
+  const counts = await env.DB.prepare(`SELECT COUNT(DISTINCT player) AS players, COUNT(*) AS games FROM scores WHERE created >= ?1`).bind(since).first();
+  return json({ period: week ? "week" : "all", top, you, players: counts?.players || 0, games: counts?.games || 0 });
 }
 
 export async function onRequestPost({ request, env }) {

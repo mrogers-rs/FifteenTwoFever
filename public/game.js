@@ -655,7 +655,7 @@
           S.pending = S.pending.filter((x) => x !== p && x.at !== p.at);
           save();
           if (res.ok && !$("over").hidden && S.lastResult && p.score === S.lastResult.score) {
-            renderSubmit(`On the leaderboard as <b>${esc(S.player.name)}</b>: this game ranks <b>#${data.rank.week}</b> this week and <b>#${data.rank.all}</b> all time.`);
+            renderSubmit(`On the leaderboard as <b>${esc(S.player.name)}</b>: this game is <b>#${data.rank.week}</b> this week and <b>#${data.rank.all}</b> all time.`);
           }
         } else if (res.status === 429) {
           setTimeout(submitPending, 21000); return;
@@ -693,12 +693,12 @@
       const d = await res.json();
       if (req !== boardReq) return;
       if (!d.top.length) { list.innerHTML = `<p class="note">No scores yet${period === "week" ? " this week" : ""}. Be the first!</p>`; return; }
-      const myName = S.player.name;
+      const day = (t) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
       list.innerHTML = `<ol class="lb">${d.top.map((r, i) =>
-        `<li class="${d.you && r.score === d.you.best && r.name === myName ? "me" : ""}"><span class="rk">${i + 1}</span><span class="nm">${esc(r.name)}</span><b>${r.score}</b></li>`).join("")}</ol>`;
+        `<li class="${r.mine ? "me" : ""}"><span class="rk">${i + 1}</span><span class="nm">${esc(r.name)}<small>${day(r.created)}</small></span><b>${r.score}</b></li>`).join("")}</ol>`;
       $("board-you").innerHTML = d.you
-        ? `Your best${period === "week" ? " this week" : ""}: <b>${d.you.best}</b>, #${d.you.rank} of ${d.players} players.`
-        : `${d.players} player${d.players === 1 ? "" : "s"} so far. Finish a game to get on the board.`;
+        ? `Your best${period === "week" ? " this week" : ""}: <b>${d.you.best}</b>, #${d.you.rank} of ${d.games} games.`
+        : `${d.games} game${d.games === 1 ? "" : "s"} so far. Finish a game to get on the board.`;
     } catch (e) {
       if (req === boardReq) list.innerHTML = `<p class="note">Can't reach the leaderboard right now. Check your connection and try again.</p>`;
     }
