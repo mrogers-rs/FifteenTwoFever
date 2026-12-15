@@ -1,4 +1,4 @@
-// Global leaderboard. GET /api/scores?period=all|week[&player=id]  POST /api/scores
+// Global leaderboard. GET /api/scores?period=all|week|chips[&player=id]  POST /api/scores  PUT /api/scores
 // Binding: DB (D1, schema in schema.sql).
 
 const LIMIT = 25;
@@ -34,6 +34,35 @@ function checkSheet(sheet) {
   return upper + (upper >= 14 ? 30 : 0) + lower;
 }
 
+const MAX_CHIPS = 100000000;
+const cleanChips = (c) => (Number.isInteger(c) && c >= 0 && c <= MAX_CHIPS ? c : null);
+
+// Remember the player's name and current bankroll for the Chip count board.
+async function upsertPlayer(db, player, name, chips, now) {
+  if (chips === null) {
+    await db.prepare(`UPDATE players SET name = ?2, updated = ?3 WHERE player = ?1`).bind(player, name, now).run();
+    return;
+  }
+  await db.prepare(
+    `INSERT INTO players (player, name, chips, updated) VALUES (?1, ?2, ?3, ?4)
+     ON CONFLICT(player) DO UPDATE SET name = excluded.name, chips = excluded.chips, updated = excluded.updated`
+  ).bind(player, name, chips, now).run();
+}
+
+async function chipBoard(db, player) {
+  const { results } = await db.prepare(`SELECT name, chips FROM players ORDER BY chips DESC, updated ASC LIMIT ${LIMIT}`).all();
+  let you = null;
+  if (player) {
+    const me = await db.prepare(`SELECT chips FROM players WHERE player = ?1`).bind(player).first();
+    if (me) {
+      const above = await db.prepare(`SELECT COUNT(*) AS n FROM players WHERE chips > ?1`).bind(me.chips).first();
+      you = { chips: me.chips, rank: (above?.n || 0) + 1 };
+    }
+  }
+  const n = await db.prepare(`SELECT COUNT(*) AS n FROM players`).first();
+  return { period: "chips", top: results, you, players: n?.n || 0 };
+}
+
 function cleanName(s) {
   if (typeof s !== "string") return "";
   return s.replace(/[\u0000-\u001f\u007f<>]/g, "").replace(/\s+/g, " ").trim().slice(0, 16);
@@ -58,6 +87,7 @@ async function rankOf(db, score, since) {
 
 export async function onRequestGet({ request, env }) {
   const url = new URL(request.url);
+  if (url.searchParams.get("period") === "chips") return json(await chipBoard(env.DB, url.searchParams.get("player")));
   const week = url.searchParams.get("period") === "week";
   const since = week ? Date.now() - WEEK : 0;
   const top = await board(env.DB, since);
@@ -87,18 +117,21 @@ export async function onRequestPost({ request, env }) {
   await env.DB.prepare(`INSERT INTO scores (player, name, score, created) VALUES (?1, ?2, ?3, ?4)`).bind(player, name, score, now).run();
   // Keep the player's name the same on all their scores.
   await env.DB.prepare(`UPDATE scores SET name = ?1 WHERE player = ?2`).bind(name, player).run();
+  await upsertPlayer(env.DB, player, name, cleanChips(body.chips), now);
   return json({
     ok: true,
     rank: { all: await rankOf(env.DB, score, 0), week: await rankOf(env.DB, score, now - WEEK) },
   });
 }
 
-// Rename without submitting a score.
+// Rename and/or report the current chip count without submitting a score.
 export async function onRequestPut({ request, env }) {
   let body;
   try { body = await request.json(); } catch { return json({ error: "bad json" }, 400); }
   const name = cleanName(body.name);
-  if (typeof body.player !== "string" || !name) return json({ error: "player and name required" }, 400);
-  await env.DB.prepare(`UPDATE scores SET name = ?1 WHERE player = ?2`).bind(name, body.player).run();
+  const player = typeof body.player === "string" && /^[a-z0-9-]{8,64}$/i.test(body.player) ? body.player : null;
+  if (!player || !name) return json({ error: "player and name required" }, 400);
+  await env.DB.prepare(`UPDATE scores SET name = ?1 WHERE player = ?2`).bind(name, player).run();
+  await upsertPlayer(env.DB, player, name, cleanChips(body.chips), Date.now());
   return json({ ok: true });
 }

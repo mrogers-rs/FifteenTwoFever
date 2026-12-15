@@ -379,3 +379,9 @@ button { font: inherit; color: inherit; }
 .start-card p { margin: 0 0 6px; color: var(--muted); }
 .logo.small { font-size: clamp(2.2rem, 10vw, 3.4rem); margin-bottom: 10px; }
 .topbar { grid-template-columns: auto 1fr 1fr 1fr auto; }
+
+.tabs.small button { min-height: 44px; font-size: 17px; background: rgba(0,0,0,.2); }
+.tabs.small button[aria-selected="true"] { background: var(--cream-2); }
+.mini-chip { display: inline-block; width: 18px; height: 18px; margin-right: 6px; vertical-align: -1px; border-radius: 50%;
+  background: radial-gradient(circle, var(--cream) 0 30%, var(--rust) 31% 46%, transparent 47%), repeating-conic-gradient(var(--rust) 0 30deg, var(--cream) 30deg 45deg);
+  box-shadow: 0 0 0 1.5px var(--wood-dark); }

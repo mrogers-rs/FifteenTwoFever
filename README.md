@@ -17,7 +17,7 @@ Each game costs 100 chips and pays by final score (140 gets your money back, 240
 - `test/`: scoring tests. Run `node --test test/*.test.js`.
 
 ## Leaderboard
-`GET /api/scores?period=all|week&player=<id>` returns the top 25 (each player's best game) and the player's own best and rank. `POST /api/scores` with `{ player, name, score, sheet }` adds a finished game; the server re-adds the scorecard and rejects boxes that can't be real. `PUT /api/scores` with `{ player, name }` renames a player. Players are anonymous ids kept on the device with a display name they choose. Games finished offline are posted the next time the game is online.
+`GET /api/scores?period=all|week&player=<id>` returns the top 25 high scores (each player's best game) and the player's own best and rank; `period=chips` returns the top 25 chip counts instead. `POST /api/scores` with `{ player, name, score, sheet }` adds a finished game; the server re-adds the scorecard and rejects boxes that can't be real. `PUT /api/scores` with `{ player, name, chips }` renames a player and updates their chip count (POST also carries `chips`). Players are anonymous ids kept on the device with a display name they choose. Games finished offline are posted the next time the game is online.
 
 ## Deploy
 Cloudflare Pages project `fifteentwofever`, deployed on every push to `main`.

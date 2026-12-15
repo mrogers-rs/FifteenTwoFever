@@ -105,7 +105,11 @@
   <!-- Leaderboard -->
   <section class="screen" id="board" hidden>
     <h2 class="big-title">Leaderboard</h2>
-    <div class="tabs" role="tablist">
+    <div class="tabs" role="tablist" aria-label="Leaderboard">
+      <button type="button" role="tab" data-kind="scores" aria-selected="true">High scores</button>
+      <button type="button" role="tab" data-kind="chips" aria-selected="false">Chip count</button>
+    </div>
+    <div class="tabs small" id="period-tabs" role="tablist" aria-label="Time period">
       <button type="button" role="tab" data-period="all" aria-selected="true">All time</button>
       <button type="button" role="tab" data-period="week" aria-selected="false">This week</button>
     </div>

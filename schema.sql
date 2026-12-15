@@ -9,3 +9,12 @@ CREATE TABLE IF NOT EXISTS scores (
 CREATE INDEX IF NOT EXISTS scores_score ON scores(score DESC);
 CREATE INDEX IF NOT EXISTS scores_player ON scores(player, created);
 CREATE INDEX IF NOT EXISTS scores_created ON scores(created);
+
+-- Each player's current chip bankroll, for the Chip count leaderboard.
+CREATE TABLE IF NOT EXISTS players (
+  player TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  chips INTEGER NOT NULL DEFAULT 0,
+  updated INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS players_chips ON players(chips DESC);

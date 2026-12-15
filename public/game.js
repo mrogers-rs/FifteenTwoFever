@@ -588,6 +588,7 @@
     closeModal();
     Sfx.miss();
     show("home");
+    syncChips();
   }
 
   // ---------- Cash-out ----------
@@ -635,12 +636,13 @@
       try {
         const res = await fetch("/api/scores", {
           method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ player: S.player.id, name: S.player.name, score: p.score, sheet: p.sheet }),
+          body: JSON.stringify({ player: S.player.id, name: S.player.name, score: p.score, sheet: p.sheet, chips: S.bankroll }),
         });
         const data = await res.json().catch(() => ({}));
         if (res.ok || res.status === 400) {
           S.pending = S.pending.filter((x) => x !== p && x.at !== p.at);
           save();
+          if (res.ok) lastSynced = S.bankroll;
           if (res.ok && !$("over").hidden && S.lastResult && p.score === S.lastResult.score) {
             renderSubmit(`On the leaderboard as <b>${esc(S.player.name)}</b>: this game ranks <b>#${data.rank.week}</b> this week and <b>#${data.rank.all}</b> all time.`);
           }
@@ -653,38 +655,69 @@
       }
     }
   }
+  // Keep the Chip count board up to date with this device's bankroll.
+  let lastSynced = null;
+  async function syncChips() {
+    if (!S.player.name || lastSynced === S.bankroll) return;
+    const chips = S.bankroll;
+    try {
+      const res = await fetch("/api/scores", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ player: S.player.id, name: S.player.name, chips }) });
+      if (res.ok) lastSynced = chips;
+    } catch (e) { /* offline: try again later */ }
+  }
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  window.addEventListener("online", submitPending);
+  window.addEventListener("online", () => { submitPending(); syncChips(); });
 
   $("btn-again").addEventListener("click", () => { Sfx.unlock(); newGame(); });
   $("btn-over-home").addEventListener("click", () => show("home"));
   $("btn-over-board").addEventListener("click", () => openBoard());
 
   // ---------- Leaderboard ----------
-  let period = "all";
-  document.querySelectorAll(".tabs [data-period]").forEach((b) => b.addEventListener("click", () => {
-    period = b.dataset.period;
-    document.querySelectorAll(".tabs [data-period]").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
+  let period = "all", kind = "scores";
+  const selectTab = (sel, b) => document.querySelectorAll(sel).forEach((x) => x.setAttribute("aria-selected", String(x === b)));
+  document.querySelectorAll(".tabs [data-kind]").forEach((b) => b.addEventListener("click", () => {
+    kind = b.dataset.kind; selectTab(".tabs [data-kind]", b);
+    $("period-tabs").hidden = kind !== "scores";
     loadBoard();
   }));
-  function openBoard() { show("board"); loadBoard(); submitPending(); }
+  document.querySelectorAll(".tabs [data-period]").forEach((b) => b.addEventListener("click", () => {
+    period = b.dataset.period; selectTab(".tabs [data-period]", b);
+    loadBoard();
+  }));
+  async function openBoard() { show("board"); await syncChips(); loadBoard(); submitPending(); }
+  let boardReq = 0;
   async function loadBoard() {
+    const req = ++boardReq;
     const list = $("board-list");
     list.innerHTML = `<p class="note">Loading…</p>`;
     $("board-you").textContent = "";
+    const chips = kind === "chips";
     try {
-      const res = await fetch(`/api/scores?period=${period}&player=${encodeURIComponent(S.player.id)}`);
+      const res = await fetch(`/api/scores?period=${chips ? "chips" : period}&player=${encodeURIComponent(S.player.id)}`);
       if (!res.ok) throw new Error(res.status);
       const d = await res.json();
-      if (!d.top.length) { list.innerHTML = `<p class="note">No scores yet${period === "week" ? " this week" : ""}. Be the first!</p>`; return; }
-      const myName = S.player.name;
-      list.innerHTML = `<ol class="lb">${d.top.map((r, i) =>
-        `<li class="${d.you && r.score === d.you.best && r.name === myName ? "me" : ""}"><span class="rk">${i + 1}</span><span class="nm">${esc(r.name)}</span><b>${r.score}</b></li>`).join("")}</ol>`;
-      $("board-you").innerHTML = d.you
-        ? `Your best${period === "week" ? " this week" : ""}: <b>${d.you.best}</b>, #${d.you.rank} of ${d.players} players.`
-        : `${d.players} player${d.players === 1 ? "" : "s"} so far. Finish a game to get on the board.`;
+      if (req !== boardReq) return;
+      if (!d.top.length) {
+        list.innerHTML = `<p class="note">${chips ? "No chip counts yet." : `No scores yet${period === "week" ? " this week" : ""}.`} Be the first!</p>`;
+      } else {
+        const myName = S.player.name;
+        list.innerHTML = `<ol class="lb">${d.top.map((r, i) => {
+          const v = chips ? r.chips : r.score;
+          const me = d.you && r.name === myName && v === (chips ? d.you.chips : d.you.best);
+          return `<li class="${me ? "me" : ""}"><span class="rk">${i + 1}</span><span class="nm">${esc(r.name)}</span><b>${chips ? `<span class="mini-chip" aria-hidden="true"></span>${fmt(v)}` : v}</b></li>`;
+        }).join("")}</ol>`;
+      }
+      const you = $("board-you");
+      if (chips) {
+        you.innerHTML = d.you ? `Your chips: <b>${fmt(d.you.chips)}</b>, #${d.you.rank} of ${d.players} players.`
+          : S.player.name ? "Your chip count goes up after your next game." : "Finish a game and pick a name to get on the board.";
+      } else {
+        you.innerHTML = d.you
+          ? `Your best${period === "week" ? " this week" : ""}: <b>${d.you.best}</b>, #${d.you.rank} of ${d.players} players.`
+          : `${d.players} player${d.players === 1 ? "" : "s"} so far. Finish a game to get on the board.`;
+      }
     } catch (e) {
-      list.innerHTML = `<p class="note">Can't reach the leaderboard right now. Check your connection and try again.</p>`;
+      if (req === boardReq) list.innerHTML = `<p class="note">Can't reach the leaderboard right now. Check your connection and try again.</p>`;
     }
   }
   $("btn-name").addEventListener("click", () => {
@@ -699,7 +732,7 @@
       const v = $("rename-input").value.trim().slice(0, 16);
       if (!v) return;
       S.player.name = v; save(); closeModal();
-      try { await fetch("/api/scores", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ player: S.player.id, name: v }) }); } catch (err) { /* offline */ }
+      try { await fetch("/api/scores", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ player: S.player.id, name: v, chips: S.bankroll }) }); lastSynced = S.bankroll; } catch (err) { /* offline */ }
       submitPending();
       loadBoard();
     });
@@ -793,6 +826,7 @@
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
   show("home");
   submitPending();
+  syncChips();
 
   // For testing in the console: FTF.state
   window.FTF = { get state() { return S; } };
