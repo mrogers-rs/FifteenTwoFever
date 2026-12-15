@@ -370,3 +370,12 @@ button { font: inherit; color: inherit; }
 .sheet.no-fit .box.zero .bval { opacity: .9; }
 .actions .pick { text-align: center; }
 .box.scratched .bname { text-decoration: line-through; text-decoration-color: var(--rust); text-decoration-thickness: 2px; opacity: .75; }
+
+/* Start screen: the tap that turns sound on */
+.start { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 20px;
+  background: radial-gradient(circle at 50% 40%, rgba(90,58,34,.92), rgba(40,24,12,.97)); }
+.start-card { width: 100%; max-width: 460px; display: grid; gap: 14px; text-align: center; background: var(--cream); border-radius: 26px; padding: 26px 20px 22px;
+  border: 6px solid var(--wood-dark); box-shadow: 0 16px 40px rgba(0,0,0,.5), inset 0 0 0 3px var(--gold); }
+.start-card p { margin: 0 0 6px; color: var(--muted); }
+.logo.small { font-size: clamp(2.2rem, 10vw, 3.4rem); margin-bottom: 10px; }
+.topbar { grid-template-columns: auto 1fr 1fr 1fr auto; }

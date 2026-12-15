@@ -16,7 +16,7 @@
       jackpot: JACKPOT_BASE,
       refillDay: today(),
       player: { id: (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now()), name: "" },
-      settings: { sound: true, voice: false, fourColor: true, odds: false, autoCount: true },
+      settings: { sound: true, music: true, voice: false, fourColor: true, odds: false, autoCount: true },
       stats: { played: 0, best: 0, total: 0, hands29: 0, fiveRuns: 0, fevers: 0, shotsCalled: 0, shotsMade: 0, bonuses: 0, chipsWon: 0, bestHand: 0 },
       pending: [], // leaderboard submissions waiting for a connection
       game: null,
@@ -28,6 +28,7 @@
   S.stats = Object.assign(fresh().stats, S.stats);
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* private mode */ } };
   Sfx.enabled = S.settings.sound;
+  Sfx.music = S.settings.music;
 
   // Daily refill: each new day the bankroll comes back up to 500.
   let refillNote = "";
@@ -88,6 +89,8 @@
     startTurn();
     show("game");
     render();
+    Sfx.shuffle();
+    G.hand.forEach((_, i) => Sfx.flip(0.5 + i * 0.09));
     if (!buyIn) toast("You're short on chips, so the house is covering this buy-in.");
   }
 
@@ -115,7 +118,7 @@
   function toggleHold(i) {
     if (G.phase !== "hold" || busy) return;
     G.held[i] = !G.held[i];
-    Sfx.tick();
+    Sfx.hold(G.held[i]);
     save(); render();
   }
 
@@ -163,7 +166,7 @@
       if (!counting) return;
       if (counting.shown >= lines.length) { finishCount(); return; }
       counting.shown++;
-      Sfx.tick();
+      Sfx.count(counting.shown);
       renderTalk(); renderHighlights();
       counting.timer = setTimeout(step, S.settings.autoCount ? 750 : 750);
     };
@@ -204,6 +207,7 @@
     if (G.call) { S.stats.shotsCalled++; G.shots++; if (v > 0) { S.stats.shotsMade++; G.shotsMade++; } }
     G.phase = "placed";
     G.lastPlaced = id;
+    if (!G.call) { if (v > 0) Sfx.place(); else Sfx.cross(); }
     selected = null;
     counting = null;
     save();
@@ -217,7 +221,8 @@
     startTurn();
     render();
     window.scrollTo({ top: 0, behavior: "smooth" });
-    G.hand.forEach((_, i) => Sfx.flip(i * 0.08));
+    Sfx.shuffle();
+    G.hand.forEach((_, i) => Sfx.flip(0.5 + i * 0.09));
   }
 
   function endGame() {
@@ -560,10 +565,30 @@
       button("Settings", "", () => { closeModal(); renderSettings(); show("settings"); }),
       button("Leaderboard", "", () => { closeModal(); openBoard(); }),
       button("Home (game is saved)", "", () => { closeModal(); show("home"); }),
+      button("Quit game", "danger", confirmQuit),
     ];
     const wrap = document.createElement("div"); wrap.className = "stack"; wrap.append(...body);
     modal("Paused", [wrap]);
   });
+
+  function confirmQuit() {
+    const wrap = document.createElement("div"); wrap.className = "stack";
+    wrap.append(
+      Object.assign(document.createElement("p"), { className: "modal-note", textContent: G && G.buyIn ? `This game ends now with no payout. The ${BUY_IN}-chip buy-in isn't refunded, and the score doesn't go on the leaderboard.` : "This game ends now and the score doesn't go on the leaderboard." }),
+      button("Yes, quit this game", "danger", quitGame),
+      button("Keep playing", "primary", closeModal),
+    );
+    modal("Quit this game?", [wrap]);
+  }
+  function quitGame() {
+    if (counting) clearTimeout(counting.timer);
+    counting = null; busy = false; selected = null;
+    S.game = G = null;
+    save();
+    closeModal();
+    Sfx.miss();
+    show("home");
+  }
 
   // ---------- Cash-out ----------
   function renderOver(r) {
@@ -703,7 +728,8 @@
   // ---------- Settings ----------
   function renderSettings() {
     const items = [
-      ["sound", "Sound effects", "Card flips, the slot clunk and the disco chime."],
+      ["sound", "Sound", "Card flips, the slot clunk and the disco chime. Turns all sound on or off."],
+      ["music", "Lounge music", "A laid-back 70s groove while you play."],
       ["voice", "Read the count aloud", "Says “fifteen-two, fifteen-four…” after each cut."],
       ["fourColor", "Four-color deck", "Spades black, hearts red, diamonds blue, clubs green."],
       ["odds", "Show odds on the scorecard", "The chance of making each box with the cards you're holding."],
@@ -716,13 +742,42 @@
       cb.checked = !!S.settings[k];
       cb.addEventListener("change", () => {
         S.settings[k] = cb.checked; save();
-        if (k === "sound") { Sfx.enabled = cb.checked; Sfx.unlock(); Sfx.chime(); }
+        if (k === "sound") { Sfx.enabled = cb.checked; if (cb.checked) { Sfx.start(); Sfx.chime(); } syncMute(); }
+        if (k === "music") { Sfx.music = cb.checked; if (cb.checked) Sfx.start(); }
         if (k === "voice" && cb.checked && "speechSynthesis" in window) speechSynthesis.speak(new SpeechSynthesisUtterance("Fifteen-two, fifteen-four, and a pair is six."));
         if (k === "fourColor") lastHandKeys = [null, null, null, null], $("cut").dataset.key = "";
       });
       return row;
     }));
   }
+
+  // ---------- Sound: start screen and mute ----------
+  function syncMute() {
+    const b = $("btn-mute");
+    b.textContent = S.settings.sound ? "🔊" : "🔇";
+    b.setAttribute("aria-label", S.settings.sound ? "Sound on. Tap to mute" : "Muted. Tap for sound");
+    b.setAttribute("aria-pressed", String(!S.settings.sound));
+  }
+  $("btn-mute").addEventListener("click", () => {
+    S.settings.sound = !S.settings.sound; save();
+    Sfx.enabled = S.settings.sound;
+    if (S.settings.sound) { Sfx.start(); Sfx.click(); }
+    syncMute();
+  });
+  syncMute();
+  $("btn-sound-on").addEventListener("click", () => {
+    S.settings.sound = true; save();
+    Sfx.enabled = true; Sfx.start(); Sfx.jingle();
+    syncMute();
+    $("start").hidden = true;
+  });
+  $("btn-sound-off").addEventListener("click", () => {
+    S.settings.sound = false; save();
+    Sfx.enabled = false; syncMute();
+    $("start").hidden = true;
+  });
+  // Any later tap also wakes audio up again (iPhone suspends it in the background).
+  document.addEventListener("pointerdown", () => { if (S.settings.sound && $("start").hidden) Sfx.unlock(); }, { passive: true });
 
   // ---------- Start ----------
   document.addEventListener("keydown", (e) => {

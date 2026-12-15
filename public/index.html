@@ -51,6 +51,7 @@
       <div class="stat"><small>Turn</small><b id="turn">1/12</b></div>
       <div class="stat"><small>Score</small><b id="score">0</b></div>
       <div class="stat"><small>Chips</small><b id="chips">0</b></div>
+      <button class="icon-btn" id="btn-mute" type="button" aria-label="Sound on" aria-pressed="false">🔊</button>
     </header>
     <div class="stripes thin" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 
@@ -144,6 +145,16 @@
     <div class="panel settings" id="settings-list"></div>
     <div class="menu"><button class="btn" data-back type="button">Back</button></div>
   </section>
+
+  <!-- Start: a tap turns sound on (browsers won't play audio before one) -->
+  <div class="start" id="start">
+    <div class="start-card">
+      <h2 class="logo small">Fifteen-Two<br><span>Fever</span></h2>
+      <p>Turn the sound up for card flips, the slot-machine cut and a little lounge music.</p>
+      <button class="btn big primary" id="btn-sound-on" type="button">🔊 Play with sound</button>
+      <button class="btn" id="btn-sound-off" type="button">Play quietly</button>
+    </div>
+  </div>
 
   <!-- Sheets and splashes -->
   <div class="modal" id="modal" hidden>
